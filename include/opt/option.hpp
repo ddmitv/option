@@ -91,6 +91,13 @@ namespace impl {
 
     template<class T>
     struct option_storage {
+#if defined(OPTION_TRIVIALITY_THRESHOLD)
+        // Keep large option payloads out of trivial copy/move operations, so an unengaged option does not force the compiler to copy the entire payload
+        static constexpr bool force_nontrivial_special_members = sizeof(T) >= OPTION_TRIVIALITY_THRESHOLD;
+#else
+        static constexpr bool force_nontrivial_special_members = false;
+#endif
+
         union {
             OPTION_REMOVE_CV(T) value;
             // a dummy union member is needed so the union has an active member during constant evaluation
@@ -131,7 +138,8 @@ namespace impl {
         }
 
         constexpr option_storage(const option_storage& other)
-            requires(OPTION_IS_CONSTRUCTIBLE(T, const T&) && !OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&))
+            requires(OPTION_IS_CONSTRUCTIBLE(T, const T&)
+                && (!OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) || force_nontrivial_special_members))
         {
             if (other.has_value()) {
                 this->construct(other.value);
@@ -139,11 +147,13 @@ namespace impl {
                 set_unengaged();
             }
         }
-        constexpr option_storage(const option_storage&) requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&)) = default;
+        constexpr option_storage(const option_storage&)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && !force_nontrivial_special_members) = default;
 
         constexpr option_storage(option_storage&& other)
             noexcept(OPTION_IS_NOTHROW_CONSTRUCTIBLE(T, T&&))
-            requires(OPTION_IS_CONSTRUCTIBLE(T, T&&) && !OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&))
+            requires(OPTION_IS_CONSTRUCTIBLE(T, T&&)
+                && (!OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) || force_nontrivial_special_members))
         {
             if (other.has_value()) {
                 this->construct(static_cast<option_storage&&>(other).value);
@@ -155,7 +165,8 @@ namespace impl {
 
         constexpr option_storage& operator=(const option_storage& other)
             requires(OPTION_IS_CONSTRUCTIBLE(T, const T&) && OPTION_IS_ASSIGNABLE(T&, const T&)
-                && !(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)))
+                && (!(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+                    || force_nontrivial_special_members))
         {
             if (this->engaged_tail[0] == other.engaged_tail[0]) {
                 if (this->engaged_tail[0]) {
@@ -170,13 +181,16 @@ namespace impl {
             }
             return *this;
         }
-        constexpr option_storage& operator=(const option_storage& other) requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+        constexpr option_storage& operator=(const option_storage& other)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&)
+                && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T) && !force_nontrivial_special_members)
             = default;
 
         constexpr option_storage& operator=(option_storage&& other)
             noexcept(OPTION_IS_NOTHROW_ASSIGNABLE(T&, T&&) && OPTION_IS_NOTHROW_CONSTRUCTIBLE(T, T&&))
             requires(OPTION_IS_CONSTRUCTIBLE(T, T&&) && OPTION_IS_ASSIGNABLE(T&, T&&)
-                && !(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)))
+                && (!(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+                    || force_nontrivial_special_members))
         {
             if (this->engaged_tail[0] == other.engaged_tail[0]) {
                 if (this->engaged_tail[0]) {
@@ -191,7 +205,9 @@ namespace impl {
             }
             return *this;
         }
-        constexpr option_storage& operator=(option_storage&& other) requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+        constexpr option_storage& operator=(option_storage&& other)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&)
+                && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T) && !force_nontrivial_special_members)
             = default;
 
         template<class... Args>
@@ -222,8 +238,13 @@ namespace impl {
 
         constexpr void reset() noexcept {
             if constexpr (OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
-                // engaged_tail[1..] is already zeroed from constructor
-                engaged_tail[0] = false;
+                if constexpr (OPTION_IS_INTEGRAL(T) && sizeof(T) <= OPTION_CANONICAL_REPR_THRESHOLD) {
+                    // Keep the complete representation canonical for the small object operator== fast path
+                    set_unengaged();
+                } else {
+                    // engaged_tail[1..] is already zeroed from constructor
+                    engaged_tail[0] = false;
+                }
             } else {
                 if (engaged_tail[0]) {
                     value.~T();
@@ -235,7 +256,9 @@ namespace impl {
         constexpr void construct_from_another(That&& other) {
             using U = decltype(other.value);
             // improves codegen
-            if constexpr (OPTION_IS_INTEGRAL(T) && OPTION_IS_INTEGRAL(U)) {
+            if constexpr (OPTION_IS_INTEGRAL(T) && OPTION_IS_INTEGRAL(U)
+                && sizeof(T) <= OPTION_CANONICAL_REPR_THRESHOLD
+                && sizeof(U) <= OPTION_CANONICAL_REPR_THRESHOLD) {
                 // Integer -> integer conversion is cheap, total and cannot fault, so skip the branch:
                 // convert the (possibly never written) source value unconditionally and copy the flag as is.
                 // Not usable in constant evaluation, where reading an inactive union member is an error.
@@ -306,7 +329,9 @@ namespace impl {
         constexpr void assign_from_another(That&& other) {
             using U = decltype(other.value);
             // improves codegen
-            if constexpr (OPTION_IS_INTEGRAL(T) && OPTION_IS_INTEGRAL(U)) {
+            if constexpr (OPTION_IS_INTEGRAL(T) && OPTION_IS_INTEGRAL(U)
+                && sizeof(T) <= OPTION_CANONICAL_REPR_THRESHOLD
+                && sizeof(U) <= OPTION_CANONICAL_REPR_THRESHOLD) {
                 // Integer -> integer conversion is total, side-effect free, and cannot
                 // fault, so we can assign both the (possibly indeterminate) payload
                 // and the state byte unconditionally — no branch, no reset/construct.
@@ -340,7 +365,7 @@ namespace impl {
                 for (bool& b : this->engaged_tail) {
                     b = false;
                 }
-            } else if constexpr (OPTION_IS_INTEGRAL(T)) {
+            } else if constexpr (OPTION_IS_INTEGRAL(T) && sizeof(T) <= OPTION_CANONICAL_REPR_THRESHOLD) {
 #if OPTION_GCC // codegen workaround
                 // A memset (or a loop, which GCC turns into one) takes the address of the
                 // storage, so GCC <= 14 keeps the whole object in memory instead of folding
@@ -922,7 +947,11 @@ constexpr bool operator==(const option<T1>& x, const option<T2>& y) requires req
     { x.get() == y.get() } -> impl::core_convertible_to<bool>;
 } {
     // branchless fast path; unsafe for volatile T (unelidable read of inactive union member)
-    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2) && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
+    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+        && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
+        && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
+        && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2))
+    {
         if (!std::is_constant_evaluated()) {
             if constexpr (sizeof(x) == sizeof(y)) {
 #if !OPTION_MSVC || OPTION_CLANG
@@ -1054,7 +1083,10 @@ constexpr bool operator==(const option<T1>& x, const T2& y) requires (!is_option
     { x.get() == y } -> impl::core_convertible_to<bool>;
 } {
     // see operator==(const option<T1>&, const option<T2>&) above
-    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2) && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
+    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+        && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
+        && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
+        && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
         if (!std::is_constant_evaluated()) {
             // improves codegen (requires no_sanitize("bool") attribute)
             return x.has_value() & (x.get_unchecked() == y);
@@ -1071,7 +1103,10 @@ constexpr bool operator==(const T1& x, const option<T2>& y) requires (!is_option
     { x == y.get() } -> impl::core_convertible_to<bool>;
 } {
     // see operator==(const option<T1>&, const option<T2>&) above
-    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2) && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
+    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+        && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
+        && sizeof(T2) <+ OPTION_CANONICAL_REPR_THRESHOLD
+        && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
         if (!std::is_constant_evaluated()) {
             // improves codegen (requires no_sanitize("bool") attribute)
             return y.has_value() & (x == y.get_unchecked());

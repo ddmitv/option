@@ -441,4 +441,16 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_GSL_POINTER
 #endif
 
+// Optionally force non-trivial copy/move construction and assignment when sizeof(T) is greater than or equal to this byte threshold.
+// Leave undefined to preserve std::optional-like triviality for trivially copyable payloads
+// vvv
+// #define OPTION_TRIVIALITY_THRESHOLD 64
+// ^^^
+
+// Maximum integral payload size (in bytes) for which opt::option maintains a canonical empty
+// object representation and uses the corresponding bytewise == fast path
+#ifndef OPTION_CANONICAL_REPR_THRESHOLD
+    #define OPTION_CANONICAL_REPR_THRESHOLD 16
+#endif
+
 OPTION_SUPPRESS_COMMON_WARNINGS_POP
