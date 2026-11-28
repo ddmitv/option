@@ -735,16 +735,26 @@ public:
     OPTION_SET_TYPESTATE(unconsumed)
     constexpr T& emplace(Args&&... args) OPTION_LIFETIMEBOUND {
         // if exception is thrown during the call to T's ctor, option must not contain a value and the previous value must be dtored.
-        this->storage.reset();
-        this->storage.construct(static_cast<Args&&>(args)...);
+        if constexpr (OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T) && OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, Args...)) {
+            // No observable destruction or construction effects, so we don't need to transition through the unengaged state (improves codegen)
+            this->storage.construct(static_cast<Args&&>(args)...);
+        } else {
+            this->storage.reset();
+            this->storage.construct(static_cast<Args&&>(args)...);
+        }
         return this->storage.value;
     }
     // https://eel.is/c++draft/optional.assign#lib:emplace,optional_
     template<typename U, typename... Args> requires(OPTION_IS_CONSTRUCTIBLE(T, std::initializer_list<U>&, Args...))
     OPTION_SET_TYPESTATE(unconsumed)
     constexpr T& emplace(std::initializer_list<U> ilist, Args&&... args) OPTION_LIFETIMEBOUND {
-        this->storage.reset();
-        this->storage.construct(ilist, static_cast<Args&&>(args)...);
+        if constexpr (OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T) && OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, std::initializer_list<U>&, Args...)) {
+            // see emplace(Args&&...)
+            this->storage.construct(ilist, static_cast<Args&&>(args)...);
+        } else {
+            this->storage.reset();
+            this->storage.construct(ilist, static_cast<Args&&>(args)...);
+        }
         return this->storage.value;
     }
 
