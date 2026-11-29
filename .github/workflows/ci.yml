@@ -430,10 +430,10 @@ jobs:
           cmake --build build-unsanitized --config 'Debug' --target run-option-test --parallel
           cmake --build build-unsanitized --config 'Release' --target run-option-test --parallel
 
-      - name: Build (arm64 cross-compiled, not run)
+      - name: Build (arm64 cross-compiled)
         if: "matrix.arch == 'arm64' && matrix.vs != '2027'"
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 
-          cmake --build build-unsanitized --config 'Debug' --parallel
-          cmake --build build-unsanitized --config 'Release' --parallel
+          cmake --build build-unsanitized --config 'Debug' --target option-test --parallel
+          cmake --build build-unsanitized --config 'Release' --target option-test --parallel
