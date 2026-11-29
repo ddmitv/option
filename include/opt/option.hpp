@@ -366,7 +366,7 @@ namespace impl {
                     b = false;
                 }
             } else if constexpr (OPTION_IS_INTEGRAL(T) && sizeof(T) <= OPTION_CANONICAL_REPR_THRESHOLD) {
-#if OPTION_GCC // codegen workaround
+#if OPTION_GCC && __GNUC__ <= 14 // codegen workaround
                 // A memset (or a loop, which GCC turns into one) takes the address of the
                 // storage, so GCC <= 14 keeps the whole object in memory instead of folding
                 // it into the return registers, and -fstack-protector then adds a stack canary.
