@@ -410,10 +410,17 @@ namespace impl {
             if constexpr (OPTION_IS_INTEGRAL(T) && sizeof(*this) <= sizeof(void*)) { // sizeof(void*) = max register width
                 if (!std::is_constant_evaluated()) {
                     // supports only little endian
+#if OPTION_MSVC && !OPTION_CLANG
+                    constexpr std::uintptr_t state_bit = std::uintptr_t{1} << (sizeof(T) * 8);
+                    const std::uintptr_t packed = (static_cast<std::uintptr_t>(this->value) & (state_bit - 1)) | state_bit;
+
+                    std::memcpy(static_cast<void*>(this), &packed, sizeof(*this));
+#else
                     std::uintptr_t packed{};
                     std::memcpy(&packed, &this->value, sizeof(T));
                     packed |= std::uintptr_t{1} << (sizeof(T) * 8);
                     std::memcpy(static_cast<void*>(this), &packed, sizeof(*this));
+#endif
                     return;
                 }
             }
