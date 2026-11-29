@@ -376,3 +376,64 @@ jobs:
       - name: Run tests (HWAsan, Release)
         if: "matrix.arch == 'arm64' && fromJSON(matrix.gcc) >= 13 && fromJSON(matrix.gcc) <= 14"
         run: cmake --build build-hwasan --config Release --target run-option-test --parallel
+
+  msvc:
+    name: 'msvc ${{ matrix.vs }} / ${{ matrix.arch }}'
+    runs-on: ${{ matrix.vs == '2027' && (matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2025') || 'windows-2022' }}
+    env:
+      CXX: cl
+      CC: cl
+    strategy:
+      fail-fast: false
+      matrix:
+        vs: ['2019', '2022', '2027']
+        arch: ['x64', 'arm64']
+    steps:
+      - *checkout_step
+
+      - name: Initialize MSVC environment
+        env:
+          # arm64 is native on VS 2026 (windows-11-arm) and cross-compiled (x64 host) on the older runners
+          VCVARS_ARCH: ${{ matrix.arch == 'x64' && 'x64' || (matrix.vs == '2027' && 'arm64' || 'x64_arm64') }}
+          VCVARS_VER: ${{ matrix.vs == '2019' && '-vcvars_ver=14.29' || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsInstall = & $vswhere -latest -products '*' -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vsInstall) { throw 'Could not locate Visual Studio C++ installation' }
+
+          $vcvars = Join-Path $vsInstall 'VC\Auxiliary\Build\vcvarsall.bat'
+
+          # run vcvarsall in cmd and export the variables it changed to the following steps
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          $after = & cmd.exe /c "`"$vcvars`" $env:VCVARS_ARCH $env:VCVARS_VER 1>&2 && set"
+          if ($LASTEXITCODE) { throw "vcvarsall.bat $env:VCVARS_ARCH $env:VCVARS_VER failed" }
+
+          foreach ($line in $after) {
+            if ($line -match '^([^=]+)=(.*)$' -and $before[$Matches[1]] -ne $Matches[2]) {
+              Add-Content -Path $env:GITHUB_ENV -Value "$($Matches[1])=$($Matches[2])" -Encoding utf8
+            }
+          }
+
+      - name: Configure CMake (unsanitized)
+        run: >-
+          cmake -B build-unsanitized
+          -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
+          -DCMAKE_CXX_EXTENSIONS=FALSE
+
+      - name: Run tests (unsanitized)
+        if: "matrix.arch == 'x64' || matrix.vs == '2027'" # no arm64 runner for VS 2019/2022
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+
+          cmake --build build-unsanitized --config 'Debug' --target run-option-test --parallel
+          cmake --build build-unsanitized --config 'Release' --target run-option-test --parallel
+
+      - name: Build (arm64 cross-compiled, not run)
+        if: "matrix.arch == 'arm64' && matrix.vs != '2027'"
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+
+          cmake --build build-unsanitized --config 'Debug' --parallel
+          cmake --build build-unsanitized --config 'Release' --parallel
