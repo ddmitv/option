@@ -9,6 +9,14 @@
 
 #include "tests.hpp"
 
+// MSVC's optional NRVO support was expanded in VS 2022 17.4 (see https://learn.microsoft.com/cpp/build/reference/zc-nrvo?view=msvc-170, https://learn.microsoft.com/visualstudio/releases/2022/release-notes-v17.4)
+// Without NRVO, std::exchange may perform an additional move construction and destruction when returning its named local variable.
+#if OPTION_MSVC && _MSC_VER < 1934
+    #define NO_NRVO_WORKAROUND 1
+#else
+    #define NO_NRVO_WORKAROUND 0
+#endif
+
 OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 
 namespace {
@@ -246,6 +254,9 @@ void emplace_method() {
     }
 }
 
+#if NO_NRVO_WORKAROUND
+[[maybe_unused]]
+#endif
 void std_exchange_with_option() {
     opt::option<counted> o1;
     opt::option<counted> o2;
@@ -351,8 +362,9 @@ void lifetime_test_suite() {
     reset_method();
     emplace_method();
     swap_method();
-
+#if !NO_NRVO_WORKAROUND
     std_exchange_with_option();
+#endif
 }
 
 OPTION_SUPPRESS_COMMON_WARNINGS_POP
