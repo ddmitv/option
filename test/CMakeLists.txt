@@ -71,6 +71,7 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         /wd4514 # 'function': unreferenced inline function has been removed
         /wd4583 # 'type': destructor is not implicitly called
         /wd4702 # unreachable code
+        /wd4746 # volatile access of '<expression>' is subject to /volatile:[iso|ms] setting; consider using __iso_volatile_load/store intrinsic functions.
     )
     target_compile_options(option-header-test PRIVATE /Wall /WX /permissive-)
 elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
