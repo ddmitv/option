@@ -699,14 +699,32 @@ std::optional<int64_t> std_optional_int64_default() {
 }
 
 //'[option_uint64_reset]
-//'@if $x64 & $linux & ($clang | $gcc)
-//' mov byte ptr [rdi + 8], 0
+//'@if $x64 & $linux & $clang
+//' xorps xmm0, xmm0
+//' movups [rdi], xmm0
 //' ret
-//'@if $x64 & $windows & ($clang | $clang-cl | $gcc | $msvc)
-//' mov byte ptr [rcx + 8], 0
+//'@if $x64 & $linux & $gcc[15..]
+//' vpxor xmm0, xmm0, xmm0
+//' vmovdqu [rdi], xmm0
 //' ret
-//'@if $arm64
-//' strb wzr, [x0, 8]
+//'@if $x64 & $linux & $gcc[..15]
+//' mov qword ptr [rdi], 0
+//' mov qword ptr [rdi + 8], 0
+//' ret
+//'@if $x64 & $windows & ($clang | $clang-cl | $msvc)
+//' xorps xmm0, xmm0
+//' movups [rcx], xmm0
+//' ret
+//'@if $x64 & $windows & $gcc
+//' pxor xmm0, xmm0
+//' movups [rcx], xmm0
+//' ret
+//'@if $arm64 & ($clang | $gcc[14..])
+//' stp xzr, xzr, [x0]
+//' ret
+//'@if $arm64 & $gcc[..14]
+//' str xzr, [x0]
+//' str xzr, [x0, 8]
 //' ret
 void option_uint64_reset(opt::option<uint64_t>& a) {
     a.reset();
@@ -2015,6 +2033,8 @@ opt::option<uint64_t> option_int32_to_uint64_ctor(const opt::option<int32_t> a) 
     return a;
 }
 
+// TODO: add more (u)intX_t to (u)intX_t samples, like uint8_to_uint64, uint16_to_uint64, uint32_to_uint8, etc.
+
 //'[option_int32_assign_from_uint32]
 //'@if $x64 & $linux & ($clang | $gcc)
 //' mov eax, [rsi]
@@ -2213,16 +2233,17 @@ void std_optional_int64_emplace(std::optional<int64_t>& a) {
 //' ret
 //'@if $x64 & $clang-cl
 //' mov rax, rcx
-//' mov rcx, 4294967296
-//' mov [rax], rcx
-//' mov [rax], edx
+//' mov ecx, edx
+//' mov rdx, 4294967296
+//' or rdx, rcx
+//' mov [rax], rdx
 //' ret
 //'@if $x64 & $msvc
-//' xor eax, eax
-//' mov [rcx], rax
+//' mov rax, 4294967296
+//' mov edx, edx
+//' or rdx, rax
 //' mov rax, rcx
-//' mov [rcx], edx
-//' mov byte ptr [rcx + 4], 1
+//' mov [rcx], rdx
 //' ret
 opt::option<int32_t> option_int32_default_then_emplace(int32_t x) {
     opt::option<int32_t> o;
@@ -4873,7 +4894,7 @@ void std_optional_int64x2_swap(std::optional<int64x2>& a, std::optional<int64x2>
 //' add rax, 14
 //' cmp rax, rsi
 //' jnb .L23
-//' cmp ecx, [rdi + rdx + 56]
+//' cmp [rdi + rdx + 56], ecx
 //' je .L22
 //' .L23:
 //' xor eax, eax
@@ -4970,7 +4991,7 @@ void std_optional_int64x2_swap(std::optional<int64x2>& a, std::optional<int64x2>
 //' add rax, 14
 //' cmp rax, rsi
 //' jnb .L0
-//' cmp ecx, [rdi + rdx + 56]
+//' cmp [rdi + rdx + 56], ecx
 //' jne .L0
 //' .L26:
 //' mov edx, 1
