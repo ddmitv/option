@@ -902,7 +902,7 @@ namespace impl {
 
 #if OPTION_SIZEOF_POINTER == 8 || OPTION_SIZEOF_POINTER == 4
         // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
-        if constexpr (OPTION_IS_POINTER(T) && sizeof(T) == sizeof(void*)) {
+        if constexpr (std::is_pointer_v<T> && sizeof(T) == sizeof(void*)) {
             return pointer<T>{};
         } else
 #endif

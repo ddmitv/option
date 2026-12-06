@@ -311,12 +311,6 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_IS_DESTRUCTIBLE(x) ::std::is_destructible_v<x>
 #endif
 
-#if OPTION_HAS_BUILTIN(__is_pointer)
-    #define OPTION_IS_POINTER(x) __is_pointer(x)
-#else
-    #define OPTION_IS_POINTER(x) ::std::is_pointer_v<x>
-#endif
-
 #if OPTION_HAS_BUILTIN(__builtin_bit_cast) || OPTION_MSVC
     #define OPTION_BIT_CAST(t, x) __builtin_bit_cast(t, x)
 #else
