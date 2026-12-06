@@ -48,6 +48,16 @@
     #define OPTION_X64 0
 #endif
 
+#ifdef __SIZEOF_POINTER__
+    #define OPTION_SIZEOF_POINTER __SIZEOF_POINTER__
+#elif defined(_WIN64) || defined(__LP64__) || defined(_LP64)
+    #define OPTION_SIZEOF_POINTER 8
+#elif defined(_WIN32) || defined(__ILP32__)
+    #define OPTION_SIZEOF_POINTER 4
+#else
+    #define OPTION_SIZEOF_POINTER 0
+#endif
+
 #if OPTION_CLANG && !OPTION_ICC
     #define OPTION_PRAGMA_TO_STR(x) _Pragma(#x)
     #define OPTION_CLANG_SUPPRESS_WARNING_PUSH _Pragma("clang diagnostic push")
@@ -242,9 +252,9 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 #endif
 
 #if OPTION_HAS_BUILTIN(__is_same)
-    #define OPTION_IS_SAME(x, y) __is_same(x, y)
+    #define OPTION_IS_SAME(...) __is_same(__VA_ARGS__)
 #else
-    #define OPTION_IS_SAME(x, y) ::std::is_same_v<x, y>
+    #define OPTION_IS_SAME(...) ::std::is_same_v<__VA_ARGS__>
 #endif
 
 #if OPTION_HAS_BUILTIN(__remove_cvref)
@@ -300,6 +310,29 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 #else
     #define OPTION_IS_DESTRUCTIBLE(x) ::std::is_destructible_v<x>
 #endif
+
+#if OPTION_HAS_BUILTIN(__is_pointer)
+    #define OPTION_IS_POINTER(x) __is_pointer(x)
+#else
+    #define OPTION_IS_POINTER(x) ::std::is_pointer_v<x>
+#endif
+
+#if OPTION_HAS_BUILTIN(__builtin_bit_cast) || OPTION_MSVC
+    #define OPTION_BIT_CAST(t, x) __builtin_bit_cast(t, x)
+#else
+    #define OPTION_BIT_CAST(t, x) ::std::bit_cast<t>(x)
+#endif
+
+// require if consteval to also be available since you're usually need both to do something useful
+#if OPTION_HAS_BUILTIN(__builtin_is_within_lifetime) && defined(__cpp_if_consteval) && __cpp_if_consteval >= 202106L
+    #define OPTION_IS_WITHIN_LIFETIME(x) __builtin_is_within_lifetime(x)
+#elif defined(__cpp_lib_is_within_lifetime) && __cpp_lib_is_within_lifetime >= 202306L
+    #define OPTION_IS_WITHIN_LIFETIME(x) ::std::is_within_lifetime(x) // <type_traits>
+#else
+    #undef OPTION_IS_WITHIN_LIFETIME
+#endif
+// experimental (turned off)
+#undef OPTION_IS_WITHIN_LIFETIME
 
 #ifndef OPTION_CONSUMED_ANNOTATION_CHECKING
     #define OPTION_CONSUMED_ANNOTATION_CHECKING 0
@@ -403,6 +436,14 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_NO_SANITIZE_TYPE OPTION_NO_SANITIZE("type")
 #else
     #define OPTION_NO_SANITIZE_TYPE
+#endif
+
+// https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html (see unsigned-integer-overflow)
+// separate macro because gcc doesn't accept "unsigned-integer-overflow" in no_sanitize attribute
+#if OPTION_CLANG
+    #define OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW OPTION_NO_SANITIZE("unsigned-integer-overflow")
+#else
+    #define OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
 #endif
 
 // see https://github.com/microsoft/STL/issues/5315, https://github.com/microsoft/STL/pull/5318

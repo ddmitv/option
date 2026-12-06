@@ -30,14 +30,14 @@ constexpr bool test() {
         check(o.has_value());
         check(o.get() == 5);
     }
-    { // option(T*)
+    if (!std::is_constant_evaluated()) { // option(T*)
         const int* x = nullptr;
         opt::option o(x);
         static_assert(std::is_same_v<decltype(o), opt::option<const int*>>);
         check(o.has_value());
         check(o.get() == nullptr);
     }
-    { // option(T[])
+    if (!std::is_constant_evaluated()) { // option(T[])
         int x[] = {1, 2, 3};
         opt::option o(x);
         static_assert(std::is_same_v<decltype(o), opt::option<int*>>);

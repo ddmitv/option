@@ -12,6 +12,7 @@
 #include <exception>
 #include <compare>
 #include <cstdint>
+#include <limits>
 
 #include "details/preprocessor.hpp"
 #include "details/asan.hpp"
@@ -80,17 +81,39 @@ namespace impl {
     }
 
     template<std::size_t N> struct uint_holder {};
-    template <> struct uint_holder<1> { using type = std::uint_least8_t;  };
-    template <> struct uint_holder<2> { using type = std::uint_least16_t; };
-    template <> struct uint_holder<3> { using type = std::uint_least32_t; };
-    template <> struct uint_holder<4> { using type = std::uint_least32_t; };
-    template <> struct uint_holder<5> { using type = std::uint_least64_t; };
-    template <> struct uint_holder<6> { using type = std::uint_least64_t; };
-    template <> struct uint_holder<7> { using type = std::uint_least64_t; };
-    template <> struct uint_holder<8> { using type = std::uint_least64_t; };
+    template<> struct uint_holder<1> { using type = std::uint_least8_t;  };
+    template<> struct uint_holder<2> { using type = std::uint_least16_t; };
+    template<> struct uint_holder<3> { using type = std::uint_least32_t; };
+    template<> struct uint_holder<4> { using type = std::uint_least32_t; };
+    template<> struct uint_holder<5> { using type = std::uint_least64_t; };
+    template<> struct uint_holder<6> { using type = std::uint_least64_t; };
+    template<> struct uint_holder<7> { using type = std::uint_least64_t; };
+    template<> struct uint_holder<8> { using type = std::uint_least64_t; };
 
-    template<class T>
-    struct option_storage {
+    template<std::size_t N> struct uint_with_size {};
+    template<> struct uint_with_size<1> { using type = std::uint8_t;  };
+    template<> struct uint_with_size<2> { using type = std::uint16_t; };
+    template<> struct uint_with_size<4> { using type = std::uint32_t; };
+    template<> struct uint_with_size<8> { using type = std::uint64_t; };
+
+    template<typename T>
+    struct member_type {
+        static_assert(sizeof(T) == 0, "Expected pointer-to-member type (M C::*)");
+    };
+    template<typename C, typename M>
+    struct member_type<M C::*> {
+        using type = M;
+        using class_type = C;
+    };
+
+    template<typename T, typename NicheTraits>
+    struct option_storage;
+
+    template<typename T, typename NicheTraits>
+        requires (NicheTraits::niche_count == 0)
+    struct option_storage<T, NicheTraits> {
+        using niche_traits_type = NicheTraits;
+
 #if defined(OPTION_TRIVIALITY_THRESHOLD)
         // Keep large option payloads out of trivial copy/move operations, so an unengaged option does not force the compiler to copy the entire payload
         static constexpr bool force_nontrivial_special_members = sizeof(T) >= OPTION_TRIVIALITY_THRESHOLD;
@@ -113,7 +136,7 @@ namespace impl {
 
         constexpr ~option_storage() requires (!OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
             if (engaged_tail[0]) {
-                value.~T();
+                this->value.~T();
 
 #if OPTION_DESTRUCTOR_TOMBSTONES
                 // set state to empty to resist use-after-free mistakes
@@ -432,9 +455,201 @@ namespace impl {
         }
     };
 
+    template<typename T, typename NicheTraits>
+        requires (NicheTraits::niche_count > 0)
+    struct option_storage<T, NicheTraits> {
+        using niche_traits_type = NicheTraits;
+
+        union {
+            OPTION_REMOVE_CV(T) value;
+            // A dummy union member is needed so the union has an active member during constant evaluation.
+            // char dummy;
+        };
+
+        constexpr ~option_storage() requires (!OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
+            if (this->has_value()) {
+                this->value.~T();
+
+#if OPTION_DESTRUCTOR_TOMBSTONES
+                this->set_unengaged();
+#endif
+            }
+        }
+
+        constexpr ~option_storage() = default;
+
+        constexpr option_storage() noexcept {
+            this->set_unengaged();
+        }
+
+        constexpr option_storage(const option_storage& other)
+            requires(OPTION_IS_CONSTRUCTIBLE(T, const T&) && !OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&))
+        {
+            if (other.has_value()) {
+                this->construct(other.value);
+            } else {
+                this->set_unengaged();
+            }
+        }
+
+        constexpr option_storage(const option_storage&)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&)) = default;
+
+        constexpr option_storage(option_storage&& other)
+            noexcept(OPTION_IS_NOTHROW_CONSTRUCTIBLE(T, T&&))
+            requires(OPTION_IS_CONSTRUCTIBLE(T, T&&) && !OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&))
+        {
+            if (other.has_value()) {
+                this->construct(static_cast<option_storage&&>(other).value);
+            } else {
+                this->set_unengaged();
+            }
+        }
+
+        constexpr option_storage(option_storage&&)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&)) = default;
+
+        constexpr option_storage& operator=(const option_storage& other)
+            requires(OPTION_IS_CONSTRUCTIBLE(T, const T&) && OPTION_IS_ASSIGNABLE(T&, const T&)
+                && !(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)))
+        {
+            if (this->has_value() == other.has_value()) {
+                if (this->has_value()) {
+                    this->value = other.value;
+                    OPTION_VERIFY(this->has_value(), "Inconsistent niche policy: copy assigning a value produced the empty niche");
+                }
+            } else {
+                if (this->has_value()) {
+                    this->reset();
+                } else {
+                    this->construct(other.value);
+                }
+            }
+            return *this;
+        }
+
+        constexpr option_storage& operator=(const option_storage& other)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, const T&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, const T&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+            = default;
+
+        constexpr option_storage& operator=(option_storage&& other)
+            noexcept(OPTION_IS_NOTHROW_ASSIGNABLE(T&, T&&) && OPTION_IS_NOTHROW_CONSTRUCTIBLE(T, T&&))
+            requires(OPTION_IS_CONSTRUCTIBLE(T, T&&) && OPTION_IS_ASSIGNABLE(T&, T&&) && !(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)))
+        {
+            if (this->has_value() == other.has_value()) {
+                if (this->has_value()) {
+                    this->value = static_cast<T&&>(other.value);
+                    OPTION_VERIFY(this->has_value(), "Inconsistent niche policy: move assigning a value produced the empty niche");
+                }
+            } else {
+                if (this->has_value()) {
+                    this->reset();
+                } else {
+                    this->construct(static_cast<T&&>(other.value));
+                }
+            }
+            return *this;
+        }
+
+        constexpr option_storage& operator=(option_storage&& other)
+            requires(OPTION_IS_TRIVIALLY_CONSTRUCTIBLE(T, T&&) && OPTION_IS_TRIVIALLY_ASSIGNABLE(T&, T&&) && OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T))
+            = default;
+
+        template<class... Args>
+        constexpr option_storage(std::in_place_t, Args&&... args)
+            // use direct-initialization (not direct-list-initialization)
+            : value(static_cast<Args&&>(args)...) {
+            OPTION_VERIFY(has_value(), "Inconsistent policy: after constructing the value, get_niche returns 0 (meaning the option is unengaged)");
+        }
+
+        // precondition: this->value lifetime is not started
+        constexpr void set_unengaged() noexcept {
+            // option<T> uses niche at index 0
+            // option<option<T>> uses niche at index 1 (since outer option niche_traits will +1 to the index)
+            NicheTraits::set_niche(OPTION_ADDRESSOF(this->value), 0);
+            OPTION_VERIFY(!has_value(), "Inconsistent policy: after setting niche index to 0, the get_niche returns non-zero value");
+        }
+
+        constexpr void reset() noexcept {
+#ifdef OPTION_IS_WITHIN_LIFETIME
+            if consteval {
+                if (OPTION_IS_WITHIN_LIFETIME(OPTION_ADDRESSOF(this->value))) {
+                    this->value.~T();
+                }
+            } else
+#endif
+            if constexpr (OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
+                this->set_unengaged();
+            } else {
+                if (has_value()) {
+                    this->value.~T();
+                    this->set_unengaged();
+                }
+            }
+        }
+
+        template<typename That>
+        constexpr void construct_from_another(That&& other) {
+            using U = decltype(other.value);
+            using that_type = OPTION_REMOVE_CVREF(That);
+
+            if constexpr (OPTION_IS_SAME(T, U) && OPTION_IS_TRIVIALLY_COPYABLE(T) && OPTION_IS_SAME(NicheTraits, typename that_type::niche_traits_type)) {
+                if (!std::is_constant_evaluated()) {
+                    std::memcpy(OPTION_ADDRESSOF(this->value), OPTION_ADDRESSOF(other.value), sizeof(T));
+                    return;
+                }
+            }
+            if (other.has_value()) {
+                this->construct(static_cast<That&&>(other).value);
+            }
+            // no need for an else branch with this->set_unengaged() since the default ctor was ran
+        }
+
+        template<typename That>
+        constexpr void assign_from_another(That&& other) {
+            using U = decltype(other.value);
+            using that_type = OPTION_REMOVE_CVREF(That);
+
+            if constexpr (OPTION_IS_SAME(T, U) && OPTION_IS_TRIVIALLY_COPYABLE(T) && OPTION_IS_SAME(NicheTraits, typename that_type::niche_traits_type)) {
+                if (!std::is_constant_evaluated()) {
+                    std::memcpy(OPTION_ADDRESSOF(this->value), OPTION_ADDRESSOF(other.value), sizeof(T));
+                    return;
+                }
+            }
+            if (other.has_value()) {
+                if (this->has_value()) {
+                    this->value = static_cast<That&&>(other).value;
+                    OPTION_VERIFY(this->has_value(), "after assignment, the value is in an unengaged state");
+                } else {
+                    this->construct(static_cast<That&&>(other).value);
+                }
+            } else {
+                this->reset();
+            }
+        }
+
+        template<typename... Args>
+        constexpr void construct(Args&&... args) {
+            std::construct_at(OPTION_ADDRESSOF(this->value), static_cast<Args&&>(args)...);
+            OPTION_VERIFY(has_value(), "Inconsistent policy: after constructing the value, get_niche returns 0 (meaning the option is unengaged)");
+        }
+
+        [[nodiscard]] OPTION_PURE constexpr bool has_value() const noexcept {
+#ifdef OPTION_IS_WITHIN_LIFETIME
+            // establishes an immediate-function context for the lifetime check
+            if consteval {
+                return OPTION_IS_WITHIN_LIFETIME(OPTION_ADDRESSOF(this->value));
+            }
+#endif
+            // Policy::get_niche must be pure since has_value() marked pure
+            return NicheTraits::get_niche(OPTION_ADDRESSOF(this->value)) != 0;
+        }
+    };
+
     // https://eel.is/c++draft/optional#iterators
     template<typename T>
     class OPTION_GSL_POINTER option_iterator {
+        // nullptr only when default constructed, .begin() and .end() methods never return nullptr
         T* ptr{};
 
         template<typename>
@@ -542,26 +757,265 @@ namespace impl {
 }
 
 struct standard {};
+struct flag {};
+struct must_niche {};
+
+template<auto Value>
+struct niche {};
+
+template<auto Member>
+struct member {};
+
+template<typename T, typename Policy>
+struct niche_traits;
+
+using niche_index = std::uintmax_t;
+
+namespace impl {
+    namespace policy_strategies {
+        struct no_niches {
+            static constexpr niche_index niche_count = 0;
+        };
+
+        struct boolean {
+        private:
+            using repr_t = uint_with_size<sizeof(bool)>::type;
+        public:
+            static constexpr niche_index niche_count = 254; // 2 states are for bool itself, so 256 - 2 = 254
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static niche_index get_niche(const bool* const value) noexcept {
+                repr_t repr;
+                std::memcpy(&repr, value, sizeof(bool));
+                // assumes bool(false) is implemented as 0 in integer form and bool(true) as 1
+                // so when subtracted from engaged object, raw_uint is either 0 or 1 -> it overflows
+                // when raw_uint is 2 -> returns 0, meaning option is unengaged. raw_uint >2 values are used by outer layers of options
+                return static_cast<niche_index>(repr - 2);
+            }
+            static void set_niche(bool* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const repr_t repr = static_cast<repr_t>(index + 2);
+                std::memcpy(value, &repr, sizeof(bool));
+            }
+        };
+
+        template<typename T>
+        struct inherited_niche {
+            // reuse niche of [inner] option in {option<}[option<T>]{>} in {outer} one
+            // niche index of 0 describes that [inner] option is unengaged
+            // niche index of 1 describes that {outer} option is unengaged
+            // ...
+            // any other niche index means that value is engaged (and so all other options, [inner] and {outer})
+            static constexpr niche_index niche_count = T::traits_type::niche_count - 1; // ok, T::traits_type::niche_count >= 1
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static constexpr niche_index get_niche(const T* const value) noexcept {
+                return T::traits_type::get_niche(OPTION_ADDRESSOF(value->storage.value)) - 1;
+            }
+            static constexpr void set_niche(T* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                T::traits_type::set_niche(OPTION_ADDRESSOF(value->storage.value), index + 1);
+                OPTION_VERIFY(T::traits_type::get_niche(OPTION_ADDRESSOF(value->storage.value)) == index + 1, "Inconsistent inherited niche policy: set_niche/get_niche mismatch");
+            }
+        };
+
+        template<typename T>
+        struct engagement_flag_niche {
+            // when T doesn't have any niches, option fallbacks back to storing a boolean flag alongside with the T
+            // but, boolean flag has niches available, so {outer} option in {option<}[option<T>]{>} can use the niches inside the bool flag of [inner] option
+            // to avoid storing another boolean flag in {outer} option
+            static constexpr niche_index niche_count = boolean::niche_count;
+
+            static niche_index get_niche(const T* const value) noexcept {
+                return boolean::get_niche(OPTION_ADDRESSOF(value->storage.engaged_tail[0]));
+            }
+            static void set_niche(T* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                boolean::set_niche(OPTION_ADDRESSOF(value->storage.engaged_tail[0]), index);
+            }
+        };
+
+        template<typename T>
+        struct pointer {
+#if OPTION_SIZEOF_POINTER == 8
+        private:
+            // non-canonical on x86-64 with both 48-bit and 57-bit virtual addressing
+            // remains non-canonical with Intel Linear Address Masking (LAM), including LAM_SUP
+            // nonzero top-byte tag
+            // on aarch64 with Top Byte Ignore (TBI) enabled for the relevant address region, that byte is ignored during address translation, leaving an address in the normally unmapped low page
+
+            // there is other ways to store niche inside pointers, but not quite fit in the requirement of option being transparent on storing internal value,
+            // it includes using nullptr (0x0) and tagged pointers (low-order bits of aligned address) as a niche.
+            static constexpr std::uintptr_t niche_range_start = 0x82000000000003E6;
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static niche_index get_niche(const T* const value) noexcept {
+                std::uintptr_t repr;
+                std::memcpy(&repr, value, sizeof(T));
+                return repr - niche_range_start;
+            }
+            static void set_niche(T* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const std::uintptr_t repr = niche_range_start + index;
+                std::memcpy(value, &repr, sizeof(std::uintptr_t));
+            }
+#elif OPTION_SIZEOF_POINTER == 4
+            static constexpr niche_index niche_count = 0;
+            // TODO
+#endif
+        };
+        template<typename T>
+        struct float64_sNaN {
+        private:
+            // positive IEEE 754 binary64 signaling NaNs
+            // all-ones exponent, zero quiet bit, nonzero payload
+            static constexpr std::uint64_t niche_range_start = 0x7FF0DEADCAFE0000;
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static constexpr niche_index get_niche(const T* const value) noexcept {
+                if (std::is_constant_evaluated()) {
+                    return OPTION_BIT_CAST(std::uint64_t, *value) - niche_range_start;
+                }
+                std::uint64_t repr;
+                std::memcpy(&repr, value, sizeof(T));
+                return repr - niche_range_start;
+            }
+            static constexpr void set_niche(T* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                std::uint64_t repr = niche_range_start + index;
+                if (std::is_constant_evaluated()) {
+                    std::construct_at(value, (OPTION_BIT_CAST(T, repr))); // parenthesis around OPTION_BIT_CAST are required due to MSVC parsing bug
+                } else {
+                    std::memcpy(value, &repr, sizeof(std::uint64_t));
+                }
+            }
+        };
+    }
+
+    template<typename T>
+    constexpr auto detemine_niche_strategy() {
+        using namespace policy_strategies;
+
+#if OPTION_SIZEOF_POINTER == 8 || OPTION_SIZEOF_POINTER == 4
+        // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
+        if constexpr (OPTION_IS_POINTER(T) && sizeof(T) == sizeof(void*)) {
+            return pointer<T>{};
+        } else
+#endif
+        if constexpr (std::is_floating_point_v<T>) {
+            using limits = std::numeric_limits<T>;
+            if constexpr (!(limits::is_iec559 && (limits::has_signaling_NaN || limits::has_quiet_NaN))) {
+                return no_niches{};
+            } else if constexpr (sizeof(T) == 8) {
+                if constexpr (limits::has_signaling_NaN) {
+                    return float64_sNaN<T>{};
+                } else {
+                    // TODO: return float64_qNaN{};
+                    return no_niches{};
+                }
+            } else {
+                // TODO: float32_sNaN for sizeof(T) == 4
+                return no_niches{};
+            }
+        } else if constexpr (opt::is_option_v<T>) {
+            if constexpr (T::traits_type::niche_count >= 1) {
+                return inherited_niche<T>{};
+            } else {
+                return engagement_flag_niche<T>{};
+            }
+        } else {
+            return no_niches{};
+        }
+    }
+}
+
+// describes ways to access niche states of a type T with standard policy
+// for any T it can be overridden by specializing niche_traits
+// to disable set static constexpr field niche_count to 0
+template<typename T>
+struct niche_traits<T, standard> : decltype(impl::detemine_niche_strategy<T>()) {};
+
+template<typename T>
+struct niche_traits<T, flag> {
+    // force to always use separate engagement flag instead of relying on niche optimization
+    static constexpr niche_index niche_count = 0;
+};
+
+template<typename T>
+struct niche_traits<T, must_niche> : niche_traits<T, standard> {
+    // we inherit from niche_traits<T, standard> rather than decltype(impl::detemine_niche_strategy<T>())
+    // because this allows users to specialize niche_traits, so this preserves their custom niche implementation
+
+    // enforce to not store a boolean flag and use a niche
+    static_assert(niche_traits<T, standard>::niche_count > 0, "opt::option<T, opt::must_niche> requires at least one available niche");
+};
+
+template<typename T, auto Value>
+struct niche_traits<T, niche<Value>> {
+    static_assert(OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T), "opt::niche<Value> requires a trivially destructible T");
+    static_assert(OPTION_IS_NOTHROW_CONSTRUCTIBLE(T, decltype((Value))), "opt::niche<Value> requires a nothrow-constructible sentinel");
+
+    // use niche value provided by Value
+    static constexpr niche_index niche_count = 1;
+
+    static constexpr niche_index get_niche(const T* const value) noexcept {
+        return *value == Value ? 0 : 1;
+    }
+    static constexpr void set_niche(T* const value, const niche_index index) noexcept {
+        OPTION_VERIFY(index == 0, "Niche index is out of range");
+        std::construct_at(value, Value);
+    }
+};
+
+template<typename T, auto Member>
+struct niche_traits<T, member<Member>> {
+private:
+    using member_type = typename impl::member_type<decltype(Member)>::type;
+    using member_traits = niche_traits<member_type, standard>;
+public:
+    // use niches of the data member field of class/struct T
+    static constexpr niche_index niche_count = member_traits::niche_count;
+
+    static constexpr niche_index get_niche(const T* const value) noexcept {
+        return member_traits::get_niche(OPTION_ADDRESSOF(value->*Member));
+    }
+    static constexpr void set_niche(T* const value, const niche_index index) noexcept {
+        member_traits::set_niche(OPTION_ADDRESSOF(value->*Member), index);
+    }
+};
 
 // https://eel.is/c++draft/optional
 
-template<class T, class Traits = standard>
+template<typename T, typename Policy = standard>
 class OPTION_CONSUMABLE(unknown) option {
     // consumed == no value / disengaged
     // unconsumed == has value / engaged
     // unknown == maybe no value or has value / maybe engaged or disengaged
 
-    using storage_t = impl::option_storage<T>;
+    // remove cv because option_storage already stores non-cv value, so when passing it to niche_traits, its type must match
+    using niche_traits_t = niche_traits<OPTION_REMOVE_CV(T), Policy>;
+    using storage_t = impl::option_storage<T, niche_traits_t>;
 
     storage_t storage;
 
-    template<class, class>
+    template<typename, typename>
     friend class option;
+    template<typename>
+    friend struct impl::policy_strategies::inherited_niche;
+    template<typename>
+    friend struct impl::policy_strategies::engagement_flag_niche;
 public:
     using value_type = T;
     // https://eel.is/c++draft/optional#iterators
     using iterator = impl::option_iterator<T>;
     using const_iterator = impl::option_iterator<const T>;
+
+    using policy_type = Policy; // extension
+    using traits_type = niche_traits_t; // extension
 
     static_assert(OPTION_IS_DESTRUCTIBLE(T), "instantiation of opt::option with a non-destructible type is ill-formed");
     static_assert(!OPTION_IS_SAME(OPTION_REMOVE_CV(T), std::in_place_t), "instantiation of opt::option with std::in_place_t is ill-formed");
@@ -675,7 +1129,7 @@ public:
         } else {
             if (this->has_value()) {
                 this->storage.value = static_cast<U&&>(value);
-                OPTION_VERIFY(this->has_value(), "after assignment, the value is in an empty state");
+                OPTION_VERIFY(this->storage.has_value(), "Inconsistent niche policy: convertion assigning a value produced the empty niche");
             } else {
                 this->storage.construct(static_cast<U&&>(value));
             }
@@ -786,6 +1240,7 @@ public:
             if (this->has_value()) {
                 using std::swap;
                 swap(this->storage.value, other.storage.value);
+                OPTION_VERIFY(this->has_value() && other.has_value(), "Inconsistent niche policy: swapping engaged values produced an empty niche");
             }
         } else {
             if (this->has_value()) {

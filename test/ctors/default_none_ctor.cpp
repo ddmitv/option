@@ -14,13 +14,13 @@ void test_constexpr() {
     {
         static_assert(std::is_nothrow_default_constructible_v<opt::option<T>>);
 
-        constexpr opt::option<T> o;
+        constexpr opt::option<T, opt::flag> o;
         static_assert(o.has_value() == false);
     }
     {
         static_assert(std::is_nothrow_constructible_v<opt::option<T>, opt::none_t&>);
 
-        constexpr opt::option<T> o(opt::none);
+        constexpr opt::option<T, opt::flag> o(opt::none);
         static_assert(o.has_value() == false);
     }
 }
