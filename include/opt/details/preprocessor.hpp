@@ -410,7 +410,12 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
                 void(OPTION_DEBUG_BREAK) \
             ))
     #else
-        #define OPTION_VERIFY(expr, msg) OPTION_ASSUME(expr)
+        // evaluate expr outside of OPTION_ASSUME since it could have side effects (and produce -Wassume warning)
+        #define OPTION_VERIFY(expr, msg) \
+            do { \
+                [[maybe_unused]] const auto _option_verify_result_ = expr; \
+                OPTION_ASSUME(_option_verify_result_); \
+            } while (false)
     #endif
 #endif
 
