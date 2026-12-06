@@ -8,6 +8,8 @@ add_executable(option-test
     "option_test.cpp"
     "option_type_traits_test.cpp"
     "option_lifetime_test.cpp"
+    "option_niche_test.cpp"
+    "niche_traits_test.cpp"
     "operators_test.cpp"
 
     "comp_ops/none.cpp"
@@ -146,6 +148,7 @@ if (Python3_FOUND)
     add_library(option-verify-test OBJECT
         ctors/ctors_verify.cpp
         observe/value_or_verify.cpp
+        niche_traits_verify.cpp
     )
     target_link_libraries(option-verify-test PRIVATE option)
     target_compile_definitions(option-verify-test PRIVATE OPTION_CONSUMED_ANNOTATION_CHECKING=1)

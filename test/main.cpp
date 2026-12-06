@@ -24,6 +24,8 @@ void on_check_failed(const char* message, const char* filename, unsigned int lin
 int main() {
     run_test_suite(main_test_suite);
     run_test_suite(lifetime_test_suite);
+    run_test_suite(niche_test_suite);
+    run_test_suite(niche_traits_test_suite);
     run_test_suite(none_test_suite);
     run_test_suite(comp_with_none_test_suite);
     run_test_suite(comp_with_t_test_suite);
