@@ -5,7 +5,7 @@
 
 #pragma once
 
-namespace opt {
+namespace opt::inline v1 {
 
 template<class T, class Traits>
 class option;

@@ -22,7 +22,7 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 
 #include "option_fwd.hpp"
 
-namespace opt {
+namespace opt::inline v1 {
 
 // https://eel.is/c++draft/optional#nullops
 [[nodiscard]] constexpr std::strong_ordering operator<=>(const none_t, const none_t) noexcept { return std::strong_ordering::equal; }
@@ -572,6 +572,7 @@ namespace impl {
             NicheTraits::set_niche(OPTION_ADDRESSOF(this->value), 0);
             if (!std::is_constant_evaluated()) {
                 // reset TySan's shadow type after niche manipulation so subsequent accesses establish the correct type
+                // for niche traits that change only part of the value (e.g., opt::member) it will reset type info for a full object, a limitation
                 OPTION_TYSAN_SET_TYPE_UNKNOWN(OPTION_ADDRESSOF(this->value), sizeof(T));
             }
             OPTION_VERIFY(!has_value(), "Inconsistent policy: after setting niche index to 0, the get_niche returns non-zero value");
