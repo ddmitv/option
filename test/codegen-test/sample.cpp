@@ -6372,7 +6372,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' ret
 //' .L0:
 //' push rax
-//' call _ZN3opt4impl16throw_bad_optionEv
+//' call _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $x64 & $linux & $clang[..17]
 //' push rax
 //' cmp byte ptr [rdi + 4], 0
@@ -6381,7 +6381,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' pop rcx
 //' ret
 //' .L0:
-//' call _ZN3opt4impl16throw_bad_optionEv
+//' call _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $x64 & $windows & $clang
 //' sub rsp, 40
 //' cmp byte ptr [rcx + 4], 0
@@ -6390,12 +6390,12 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' add rsp, 40
 //' ret
 //' .L0:
-//' call _ZN3opt4impl16throw_bad_optionEv
+//' call _ZN3opt2v14impl16throw_bad_optionEv
 //' int3
 //'@if $x64 & $linux & $gcc
 //' .L0:
 //' push rax
-//' call _ZN3opt4impl16throw_bad_optionEv
+//' call _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $x64 & $windows & $gcc
 //' sub rsp, 40
 //' cmp byte ptr [rcx + 4], 0
@@ -6404,7 +6404,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' add rsp, 40
 //' ret
 //' .L0:
-//' call _ZN3opt4impl16throw_bad_optionEv
+//' call _ZN3opt2v14impl16throw_bad_optionEv
 //' nop
 //'@if $x64 & $msvc | $clang-cl
 //' sub rsp, 40
@@ -6424,7 +6424,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' .L0:
 //' stp x29, x30, [sp, -16]!
 //' mov x29, sp
-//' bl _ZN3opt4impl16throw_bad_optionEv
+//' bl _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $arm64 & $gcc[..13]
 //' ldrb w1, [x0, 4]
 //' cbz w1, .L0
@@ -6433,7 +6433,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' .L0:
 //' stp x29, x30, [sp, -16]!
 //' mov x29, sp
-//' bl _ZN3opt4impl16throw_bad_optionEv
+//' bl _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $arm64 & $clang[19..]
 //' ldrb w8, [x0, 4]
 //' tbz w8, 0, .L0
@@ -6442,7 +6442,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' .L0:
 //' stp x29, x30, [sp, -16]!
 //' mov x29, sp
-//' bl _ZN3opt4impl16throw_bad_optionEv
+//' bl _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $arm64 & $clang[17..19]
 //' ldrb w8, [x0, 4]
 //' cbz w8, .L0
@@ -6451,7 +6451,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' .L0:
 //' stp x29, x30, [sp, -16]!
 //' mov x29, sp
-//' bl _ZN3opt4impl16throw_bad_optionEv
+//' bl _ZN3opt2v14impl16throw_bad_optionEv
 //'@if $arm64 & $clang[..17]
 //' stp x29, x30, [sp, -16]!
 //' mov x29, sp
@@ -6461,7 +6461,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' ldp x29, x30, [sp], 16
 //' ret
 //' .L0:
-//' bl _ZN3opt4impl16throw_bad_optionEv
+//' bl _ZN3opt2v14impl16throw_bad_optionEv
 int32_t opt_option_int32_value(opt::option<int32_t>& o) {
     return o.value();
 }
