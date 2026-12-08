@@ -311,7 +311,7 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_IS_DESTRUCTIBLE(x) ::std::is_destructible_v<x>
 #endif
 
-#if OPTION_HAS_BUILTIN(__builtin_bit_cast) || OPTION_MSVC
+#if OPTION_HAS_BUILTIN(__builtin_bit_cast) || (OPTION_MSVC && _MSC_VER >= 1930 /*VS 2022 and greater*/)
     #define OPTION_BIT_CAST(t, x) __builtin_bit_cast(t, x)
 #else
     #define OPTION_BIT_CAST(t, x) ::std::bit_cast<t>(x)
