@@ -18,6 +18,7 @@ add_library(option INTERFACE
     "include/opt/option_fwd.hpp"
 
     "include/opt/details/preprocessor.hpp"
+    include/opt/details/tysan.hpp
 )
 target_include_directories(option INTERFACE
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"

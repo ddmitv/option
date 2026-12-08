@@ -14,8 +14,9 @@
 #include <cstdint>
 #include <limits>
 
-#include "details/preprocessor.hpp"
-#include "details/asan.hpp"
+#include <opt/details/preprocessor.hpp>
+#include <opt/details/asan.hpp>
+#include <opt/details/tysan.hpp>
 
 OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 
@@ -443,6 +444,8 @@ namespace impl {
                     std::memcpy(&packed, &this->value, sizeof(T));
                     packed |= std::uintptr_t{1} << (sizeof(T) * 8);
                     std::memcpy(static_cast<void*>(this), &packed, sizeof(*this));
+                    // reset TySan's shadow type after packing the payload and engagement flag
+                    OPTION_TYSAN_SET_TYPE_UNKNOWN(this, sizeof(*this));
 #endif
                     return;
                 }
@@ -567,6 +570,10 @@ namespace impl {
             // option<T> uses niche at index 0
             // option<option<T>> uses niche at index 1 (since outer option niche_traits will +1 to the index)
             NicheTraits::set_niche(OPTION_ADDRESSOF(this->value), 0);
+            if (!std::is_constant_evaluated()) {
+                // reset TySan's shadow type after niche manipulation so subsequent accesses establish the correct type
+                OPTION_TYSAN_SET_TYPE_UNKNOWN(OPTION_ADDRESSOF(this->value), sizeof(T));
+            }
             OPTION_VERIFY(!has_value(), "Inconsistent policy: after setting niche index to 0, the get_niche returns non-zero value");
         }
 
