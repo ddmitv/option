@@ -963,7 +963,7 @@ struct niche_traits<T, niche<Value>> {
     static constexpr niche_index niche_count = 1;
 
     static constexpr niche_index get_niche(const T* const value) noexcept {
-        return *value == Value ? 0 : 1;
+        return *value == Value ? 0u : 1u;
     }
     static constexpr void set_niche(T* const value, const niche_index index) noexcept {
         OPTION_VERIFY(index == 0, "Niche index is out of range");
