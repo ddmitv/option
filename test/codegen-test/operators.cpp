@@ -1551,21 +1551,7 @@ bool std_optional_int64_equal_with_value(const std::optional<int64_t>& a, int64_
 //' setl al
 //' or al, r8b
 //' ret
-//'@if $x64 & $linux & $gcc[13..]
-//' mov eax, esi
-//' mov [rsp - 4], edi
-//' shr eax, 16
-//' mov [rsp - 8], esi
-//' test al, al
-//' je .L0
-//' cmp byte ptr [rsp - 2], 0
-//' je .L0
-//' movzx eax, [rsp - 8]
-//' cmp [rsp - 4], ax
-//' setl al
-//' .L0:
-//' ret
-//'@if $x64 & $linux & $gcc[12..13]
+//'@if $x64 & $linux & $gcc[12..]
 //' mov eax, esi
 //' shr eax, 16
 //' mov edx, eax
@@ -1623,33 +1609,24 @@ bool std_optional_int64_equal_with_value(const std::optional<int64_t>& a, int64_
 //' setl al
 //' ret
 //'@if $arm64 & $gcc[15..]
-//' sub sp, sp, 16
-//' stp w1, w0, [sp, 8]
-//' ubfx x0, x1, 16, 8
+//' ubfx x2, x1, 16, 8
 //' tbz x1, 16, .L0
-//' ldrb w1, [sp, 14]
-//' tbz x1, 0, .L0
-//' ldrsh w0, [sp, 8]
-//' ldrsh w1, [sp, 12]
-//' cmp w1, w0
-//' cset w0, lt
+//' tbz x0, 16, .L0
+//' sxth w1, w1
+//' cmp w1, w0, sxth
+//' cset w2, gt
 //' .L0:
-//' add sp, sp, 16
+//' mov w0, w2
 //' ret
 //'@if $arm64 & $gcc[13..15]
-//' sub sp, sp, 16
-//' str w1, [sp]
-//' str w0, [sp, 8]
+//' mov w2, w0
 //' ubfx x0, x1, 16, 8
 //' tbz x1, 16, .L0
-//' ldrb w1, [sp, 10]
-//' tbz x1, 0, .L0
-//' ldrsh w0, [sp]
-//' ldrsh w1, [sp, 8]
-//' cmp w1, w0
-//' cset w0, lt
+//' tbz x2, 16, .L0
+//' sxth w1, w1
+//' cmp w1, w2, sxth
+//' cset w0, gt
 //' .L0:
-//' add sp, sp, 16
 //' ret
 //'@if $arm64 & $gcc[..13]
 //' mov w2, w0
@@ -2194,21 +2171,7 @@ bool std_optional_int16_less(std::optional<int16_t> a, std::optional<int16_t> b)
 //' setl al
 //' or al, r8b
 //' ret
-//'@if $x64 & $linux & $gcc[13..]
-//' mov rax, rsi
-//' mov [rsp - 8], rdi
-//' shr rax, 32
-//' mov [rsp - 16], rsi
-//' test al, al
-//' je .L0
-//' cmp byte ptr [rsp - 4], 0
-//' je .L0
-//' mov eax, [rsp - 16]
-//' cmp [rsp - 8], eax
-//' setl al
-//' .L0:
-//' ret
-//'@if $x64 & $linux & $gcc[12..13]
+//'@if $x64 & $linux & $gcc[12..]
 //' mov rax, rsi
 //' shr rax, 32
 //' mov edx, eax
@@ -2269,19 +2232,23 @@ bool std_optional_int16_less(std::optional<int16_t> a, std::optional<int16_t> b)
 //' cmp ecx, edx
 //' setl al
 //' ret
-//'@if $arm64 & $gcc[13..]
-//' sub sp, sp, 16
-//' stp x1, x0, [sp]
+//'@if $arm64 & $gcc[15..]
+//' ubfx x2, x1, 32, 8
+//' tbz x1, 32, .L0
+//' tbz x0, 32, .L0
+//' cmp w0, w1
+//' cset w2, lt
+//' .L0:
+//' mov w0, w2
+//' ret
+//'@if $arm64 & $gcc[13..15]
+//' mov x2, x0
 //' ubfx x0, x1, 32, 8
 //' tbz x1, 32, .L0
-//' ldrb w1, [sp, 12]
-//' tbz x1, 0, .L0
-//' ldr w0, [sp]
-//' ldr w1, [sp, 8]
-//' cmp w1, w0
+//' tbz x2, 32, .L0
+//' cmp w2, w1
 //' cset w0, lt
 //' .L0:
-//' add sp, sp, 16
 //' ret
 //'@if $arm64 & $gcc[..13]
 //' mov x2, x0
