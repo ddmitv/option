@@ -888,12 +888,11 @@ namespace impl {
             static constexpr niche_index niche_count = 0;
 #endif
         };
-        template<typename T>
-        struct float64_sNaN {
+        template<typename T, bool SignalingNaN>
+        struct float64 {
         private:
-            // positive IEEE 754 binary64 signaling NaNs
-            // all-ones exponent, zero quiet bit, nonzero payload
-            static constexpr std::uint64_t niche_range_start = 0x7FF0DEADCAFE0000;
+            // negative IEEE 754 binary64 signaling/quiet NaNs
+            static constexpr std::uint64_t niche_range_start = SignalingNaN ? 0xfff0deadcafe0000 : 0xfff8deadcafe0000;
         public:
             static constexpr niche_index niche_count = 256;
 
@@ -933,12 +932,7 @@ namespace impl {
             if constexpr (!(limits::is_iec559 && (limits::has_signaling_NaN || limits::has_quiet_NaN))) {
                 return no_niches{};
             } else if constexpr (sizeof(T) == 8) {
-                if constexpr (limits::has_signaling_NaN) {
-                    return float64_sNaN<T>{};
-                } else {
-                    // TODO: return float64_qNaN{};
-                    return no_niches{};
-                }
+                return float64<T, limits::has_signaling_NaN>{};
             } else {
                 // TODO: float32_sNaN for sizeof(T) == 4
                 return no_niches{};
