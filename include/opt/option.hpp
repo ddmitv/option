@@ -1444,14 +1444,15 @@ constexpr bool operator==(const option<T1>& x, const option<T2>& y) requires req
                     std::memcpy(&b, &y, sizeof(y));
                     return a == b;
                 } else if constexpr (sizeof(x) <= sizeof(void*) * 2) {
+                    constexpr auto word_size = sizeof(std::uintptr_t);
                     std::uintptr_t a0;
-                    typename impl::uint_holder<sizeof(x) - 8>::type a1;
+                    typename impl::uint_holder<sizeof(x) - word_size>::type a1;
                     std::uintptr_t b0;
-                    typename impl::uint_holder<sizeof(y) - 8>::type b1;
-                    std::memcpy(&a0, &x, 8);
-                    std::memcpy(&a1, reinterpret_cast<const char*>(&x) + 8, sizeof(x) - 8);
-                    std::memcpy(&b0, &y, 8);
-                    std::memcpy(&b1, reinterpret_cast<const char*>(&y) + 8, sizeof(x) - 8);
+                    typename impl::uint_holder<sizeof(y) - word_size>::type b1;
+                    std::memcpy(&a0, &x, word_size);
+                    std::memcpy(&a1, reinterpret_cast<const char*>(&x) + word_size, sizeof(x) - word_size);
+                    std::memcpy(&b0, &y, word_size);
+                    std::memcpy(&b1, reinterpret_cast<const char*>(&y) + word_size, sizeof(y) - word_size);
                     return ((a0 ^ b0) | (a1 ^ b1)) == 0;
                 }
 #endif
