@@ -845,8 +845,11 @@ namespace impl {
 
         template<typename T>
         struct pointer {
-#if OPTION_SIZEOF_POINTER == 8
+#if OPTION_SIZEOF_POINTER == 8 || (OPTION_SIZEOF_POINTER == 4 && \
+     ((defined(_WIN32) && !defined(_WIN32_WCE) && !defined(_KERNEL_MODE)) || \
+      (defined(__linux__) && !defined(__KERNEL__) && (defined(__i386__) || OPTION_X64))))
         private:
+#if OPTION_SIZEOF_POINTER == 8
             // non-canonical on x86-64 with both 48-bit and 57-bit virtual addressing
             // remains non-canonical with Intel Linear Address Masking (LAM), including LAM_SUP
             // nonzero top-byte tag
@@ -855,23 +858,34 @@ namespace impl {
             // there is other ways to store niche inside pointers, but not quite fit in the requirement of option being transparent on storing internal value,
             // it includes using nullptr (0x0) and tagged pointers (low-order bits of aligned address) as a niche.
             static constexpr std::uintptr_t niche_range_start = 0x82000000000003E6;
+#elif OPTION_SIZEOF_POINTER == 4
+            // Win32 leaves at least the top 64 KiB outside application space, even under WOW64.
+            // x86 Linux reserves the last page even for 32-bit processes on a 64-bit kernel
+            // (see IA32_PAGE_OFFSET). Stay inside that page, away from one-past addresses
+            // and common sentinels such as the all-ones representation.
+            static constexpr std::uintptr_t niche_range_start = 0xFFFFF100;
+#endif
         public:
+            static_assert(sizeof(T) == sizeof(std::uintptr_t));
+
             static constexpr niche_index niche_count = 256;
 
             OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
             static niche_index get_niche(const T* const value) noexcept {
                 std::uintptr_t repr;
                 std::memcpy(&repr, value, sizeof(T));
+                // Subtract at pointer width before widening to niche_index. Values outside
+                // the reserved range wrap or map above niche_count - 1.
                 return repr - niche_range_start;
             }
             static void set_niche(T* const value, const niche_index index) noexcept {
                 OPTION_VERIFY(index < niche_count, "Niche index is out of range");
-                const std::uintptr_t repr = niche_range_start + index;
+                const std::uintptr_t repr = niche_range_start + static_cast<std::uintptr_t>(index);
                 std::memcpy(value, &repr, sizeof(std::uintptr_t));
             }
-#elif OPTION_SIZEOF_POINTER == 4
+#else
+            // we're possible on some exotic platform so lets not assume anything
             static constexpr niche_index niche_count = 0;
-            // TODO
 #endif
         };
         template<typename T>

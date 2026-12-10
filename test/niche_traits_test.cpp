@@ -128,20 +128,28 @@ constexpr bool test_inherited_traits() {
     return true;
 }
 
-#if OPTION_SIZEOF_POINTER == 8
+template<typename T>
 void test_pointer_traits() {
-    using Traits = opt::niche_traits<int*, opt::standard>;
-    static_assert(Traits::niche_count > 1);
-    static_assert(opt::niche_traits<int*, opt::flag>::niche_count == 0);
+    using Traits = opt::niche_traits<T*, opt::standard>;
+    static_assert(opt::niche_traits<T*, opt::flag>::niche_count == 0);
 
-    int* ptr = nullptr;
-    check(Traits::get_niche(&ptr) >= Traits::niche_count);
-    int value = 5;
-    ptr = &value;
-    check(Traits::get_niche(&ptr) >= Traits::niche_count);
-    check_niche_round_trips<Traits>(ptr);
-}
+#if OPTION_SIZEOF_POINTER == 8 || (OPTION_SIZEOF_POINTER == 4 && \
+    ((defined(_WIN32) && !defined(_WIN32_WCE) && !defined(_KERNEL_MODE)) || \
+     (defined(__linux__) && !defined(__KERNEL__) && (defined(__i386__) || OPTION_X64))))
+    static_assert(Traits::niche_count == 256);
+#else
+    static_assert(Traits::niche_count == 0);
 #endif
+
+    if constexpr (Traits::niche_count != 0) {
+        T* ptr = nullptr;
+        check(Traits::get_niche(&ptr) >= Traits::niche_count);
+        T value = 5;
+        ptr = &value;
+        check(Traits::get_niche(&ptr) >= Traits::niche_count);
+        check_niche_round_trips<Traits>(ptr);
+    }
+}
 
 template<typename T>
 constexpr bool test_floating_point_traits() {
@@ -177,8 +185,6 @@ void niche_traits_test_suite() {
     test_member_traits();
     test_engagement_flag_traits();
     test_inherited_traits();
-#if OPTION_SIZEOF_POINTER == 8
-    test_pointer_traits();
-#endif
+    test_pointer_traits<int>();
     test_floating_point_traits<double>();
 }

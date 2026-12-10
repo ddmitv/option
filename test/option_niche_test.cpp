@@ -281,14 +281,13 @@ void test_exhausted_niche() {
     check(!opt->has_value());
 }
 
-#if OPTION_SIZEOF_POINTER == 8
 int pointer_target() {
     return 5;
 }
 
 void test_pointer_niche() {
     using O = opt::option<int*>;
-    static_assert(sizeof(O) == sizeof(int*));
+    static_assert(O::traits_type::niche_count == 0 ? sizeof(O) > sizeof(int*) : sizeof(O) == sizeof(int*));
     static_assert(alignof(O) == alignof(int*));
 
     O opt;
@@ -304,8 +303,23 @@ void test_pointer_niche() {
     opt.reset();
     check(!opt.has_value());
 
+    using Outer = opt::option<O>;
+    static_assert(sizeof(Outer) == sizeof(O));
+    Outer nested;
+    check(!nested.has_value());
+    nested.emplace();
+    check(nested.has_value());
+    check(!nested->has_value());
+    nested.emplace(nullptr);
+    check(nested.has_value());
+    check(nested->has_value());
+    check(**nested == nullptr);
+    nested.reset();
+    check(!nested.has_value());
+
     using F = decltype(&pointer_target);
-    static_assert(sizeof(F) != sizeof(void*) || sizeof(opt::option<F>) == sizeof(F));
+    static_assert(sizeof(F) != sizeof(int*) || opt::option<F>::traits_type::niche_count == O::traits_type::niche_count);
+    static_assert(opt::option<F>::traits_type::niche_count == 0 || sizeof(opt::option<F>) == sizeof(F));
     opt::option<F> function;
     check(!function.has_value());
     function.emplace(&pointer_target);
@@ -314,7 +328,6 @@ void test_pointer_niche() {
     function.reset();
     check(!function.has_value());
 }
-#endif
 
 template<typename T>
 constexpr bool test_cv_conversion() {
@@ -381,8 +394,6 @@ void niche_test_suite() {
 #endif
     test_nested_niches<opt::option<int>>();
     test_exhausted_niche();
-#if OPTION_SIZEOF_POINTER == 8
     test_pointer_niche();
-#endif
     test_floating_point_niche<double>();
 }
