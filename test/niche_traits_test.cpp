@@ -8,6 +8,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -208,11 +209,16 @@ constexpr bool test_nan_traits() {
         check_niche_round_trips<Traits>(value);
 
         Traits::set_niche(&value, 0);
-        // Inspect the representation without doing arithmetic on a signaling NaN.
+        // GCC's runtime bit_cast can load the double through x87, which quiets a signaling NaN.
         constexpr std::uint64_t exponent_mask = 0x7ff0000000000000;
         constexpr std::uint64_t significand_mask = 0x000fffffffffffff;
         constexpr std::uint64_t quiet_bit = 0x0008000000000000;
-        const auto repr = std::bit_cast<std::uint64_t>(value);
+        std::uint64_t repr;
+        if (std::is_constant_evaluated()) {
+            repr = std::bit_cast<std::uint64_t>(value);
+        } else {
+            std::memcpy(&repr, &value, sizeof(repr));
+        }
         check((repr & exponent_mask) == exponent_mask);
         check((repr & significand_mask) != 0);
         check(((repr & quiet_bit) != 0) == (std::is_same_v<Policy, opt::qnan>));
