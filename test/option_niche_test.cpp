@@ -67,6 +67,22 @@ constexpr bool test_niche_value() {
     return true;
 }
 
+template<typename Policy>
+constexpr bool test_limit_niche(int value) {
+    using O = opt::option<int, Policy>;
+    static_assert(sizeof(O) == sizeof(int));
+    static_assert(alignof(O) == alignof(int));
+
+    O opt;
+    check(!opt.has_value());
+    opt.emplace(value);
+    check(opt.has_value());
+    check(*opt == value);
+    opt.reset();
+    check(!opt.has_value());
+    return true;
+}
+
 constexpr bool test_custom_niche() {
     using O = opt::option<state>;
     using MustNiche = opt::option<state, opt::must_niche>;
@@ -270,15 +286,34 @@ void test_nested_niches() {
 
 void test_exhausted_niche() {
     using Inner = opt::option<int, opt::niche<-1>>;
-    using Outer = opt::option<Inner>;
-    static_assert(Outer::traits_type::niche_count == 0);
-    static_assert(sizeof(Outer) > sizeof(Inner));
+    using Middle = opt::option<Inner>;
+    using Outer = opt::option<Middle>;
 
-    Outer opt;
-    check(!opt.has_value());
-    opt.emplace();
-    check(opt.has_value());
-    check(!opt->has_value());
+    static_assert(Middle::traits_type::niche_count == 0);
+    static_assert(sizeof(Middle) > sizeof(Inner));
+
+    static_assert(Outer::traits_type::niche_count > 0);
+    static_assert(sizeof(Outer) == sizeof(Middle));
+
+    {
+        Middle o;
+        check(!o.has_value());
+        o.emplace();
+        check(o.has_value());
+        check(!o->has_value());
+    }
+    {
+        Outer o;
+        check(!o.has_value());
+        o.emplace();
+        check(o.has_value());
+        check(!o->has_value());
+        o.emplace(0);
+        check(o.has_value());
+        check(o->has_value());
+        check((*o)->has_value());
+        check((*o)->get() == 0);
+    }
 }
 
 int pointer_target() {
@@ -350,7 +385,7 @@ constexpr bool test_cv_conversion() {
 template<typename T>
 void test_floating_point_niche() {
     using Limits = std::numeric_limits<T>;
-    if constexpr (sizeof(T) == 8 && Limits::is_iec559 && Limits::has_signaling_NaN) {
+    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
         using O = opt::option<T>;
         static_assert(sizeof(O) == sizeof(T));
         static_assert(alignof(O) == alignof(T));
@@ -379,13 +414,48 @@ void test_floating_point_niche() {
     }
 }
 
+template<typename T, typename Policy>
+void test_nan_niche() {
+    using Limits = std::numeric_limits<T>;
+    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
+        using O = opt::option<T, Policy>;
+        static_assert(sizeof(O) == sizeof(T));
+        static_assert(alignof(O) == alignof(T));
+
+        constexpr O empty;
+        static_assert(!empty.has_value());
+        constexpr O engaged(T{5});
+        static_assert(engaged.has_value());
+
+        O o;
+        check(!o.has_value());
+        o.emplace(Limits::quiet_NaN());
+        check(o.has_value());
+        check(std::isnan(*o));
+        o.emplace(Limits::signaling_NaN());
+        check(o.has_value());
+        check(std::isnan(*o));
+        o.reset();
+        check(!o.has_value());
+        o.reset();
+        check(!o.has_value());
+
+        test_nested_niches<O>();
+    }
+}
+
 }
 
 void niche_test_suite() {
+    using Limits = std::numeric_limits<int>;
     static_assert(test_niche_value());
+    static_assert(test_limit_niche<opt::max>((Limits::min)()));
+    static_assert(test_limit_niche<opt::min>((Limits::max)()));
     static_assert(test_custom_niche());
     static_assert(test_converting_assignment());
     test_niche_value();
+    test_limit_niche<opt::max>((Limits::min)());
+    test_limit_niche<opt::min>((Limits::max)());
     test_custom_niche();
     test_converting_assignment();
     test_member_niche();
@@ -396,4 +466,6 @@ void niche_test_suite() {
     test_exhausted_niche();
     test_pointer_niche();
     test_floating_point_niche<double>();
+    test_nan_niche<double, opt::qnan>();
+    test_nan_niche<double, opt::snan>();
 }

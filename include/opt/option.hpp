@@ -774,6 +774,11 @@ struct niche {};
 template<auto Member>
 struct member {};
 
+struct max {};
+struct min {};
+struct qnan {};
+struct snan {};
+
 template<typename T, typename Policy>
 struct niche_traits;
 
@@ -907,7 +912,7 @@ namespace impl {
             }
             static constexpr void set_niche(T* const value, const niche_index index) noexcept {
                 OPTION_VERIFY(index < niche_count, "Niche index is out of range");
-                std::uint64_t repr = niche_range_start + index;
+                const std::uint64_t repr = niche_range_start + index;
                 if (std::is_constant_evaluated()) {
                     std::construct_at(value, (OPTION_BIT_CAST(T, repr))); // parenthesis around OPTION_BIT_CAST are required due to MSVC parsing bug
                 } else {
@@ -1003,6 +1008,19 @@ public:
         member_traits::set_niche(OPTION_ADDRESSOF(value->*Member), index);
     }
 };
+
+// (std::numeric_limits<T>::max) and (std::numeric_limits<T>::min) are inside parentheses due to WinAPI defining min and max are macros
+template<typename T>
+struct niche_traits<T, max> : niche_traits<T, niche<(std::numeric_limits<T>::max)()>> {};
+
+template<typename T>
+struct niche_traits<T, min> : niche_traits<T, niche<(std::numeric_limits<T>::min)()>> {};
+
+template<typename T> requires (sizeof(T) == 8)
+struct niche_traits<T, qnan> : impl::policy_strategies::float64<T, false> {};
+
+template<typename T> requires (sizeof(T) == 8)
+struct niche_traits<T, snan> : impl::policy_strategies::float64<T, true> {};
 
 // https://eel.is/c++draft/optional
 

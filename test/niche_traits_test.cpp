@@ -6,6 +6,8 @@
 #include <opt/option.hpp>
 #include <tests.hpp>
 
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -59,6 +61,24 @@ constexpr bool test_sentinel_traits() {
     check(Traits::get_niche(&value) >= Traits::niche_count);
     check_niche_round_trips<Traits>(value);
     check(value == -1);
+    return true;
+}
+
+constexpr bool test_limit_traits() {
+    using Limits = std::numeric_limits<int>;
+    using Max = opt::niche_traits<int, opt::max>;
+    using Min = opt::niche_traits<int, opt::min>;
+    static_assert(Max::niche_count == 1);
+    static_assert(Min::niche_count == 1);
+
+    int value = (Limits::max)();
+    check(Max::get_niche(&value) == 0);
+    check(Min::get_niche(&value) >= Min::niche_count);
+    check_niche_round_trips<Min>(value);
+    check(value == (Limits::min)());
+    check(Max::get_niche(&value) >= Max::niche_count);
+    check_niche_round_trips<Max>(value);
+    check(value == (Limits::max)());
     return true;
 }
 
@@ -171,20 +191,56 @@ constexpr bool test_floating_point_traits() {
     return true;
 }
 
+template<typename T, typename Policy, typename OtherPolicy>
+constexpr bool test_nan_traits() {
+    using Limits = std::numeric_limits<T>;
+    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
+        using Traits = opt::niche_traits<T, Policy>;
+        using OtherTraits = opt::niche_traits<T, OtherPolicy>;
+        static_assert(Traits::niche_count > 1);
+
+        T value = Limits::quiet_NaN();
+        check(Traits::get_niche(&value) >= Traits::niche_count);
+        if constexpr (Limits::has_signaling_NaN) {
+            constexpr T signaling_nan = Limits::signaling_NaN();
+            check(Traits::get_niche(&signaling_nan) >= Traits::niche_count);
+        }
+        check_niche_round_trips<Traits>(value);
+
+        Traits::set_niche(&value, 0);
+        // Inspect the representation without doing arithmetic on a signaling NaN.
+        constexpr std::uint64_t exponent_mask = 0x7ff0000000000000;
+        constexpr std::uint64_t significand_mask = 0x000fffffffffffff;
+        constexpr std::uint64_t quiet_bit = 0x0008000000000000;
+        const auto repr = std::bit_cast<std::uint64_t>(value);
+        check((repr & exponent_mask) == exponent_mask);
+        check((repr & significand_mask) != 0);
+        check(((repr & quiet_bit) != 0) == (std::is_same_v<Policy, opt::qnan>));
+        check(OtherTraits::get_niche(&value) >= OtherTraits::niche_count);
+    }
+    return true;
+}
+
 }
 
 void niche_traits_test_suite() {
     static_assert(test_sentinel_traits());
+    static_assert(test_limit_traits());
     static_assert(test_must_niche_traits());
     static_assert(test_inherited_traits());
     static_assert(test_floating_point_traits<double>());
     static_assert(test_floating_point_traits<float>());
+    static_assert(test_nan_traits<double, opt::qnan, opt::snan>());
+    static_assert(test_nan_traits<double, opt::snan, opt::qnan>());
 
     test_sentinel_traits();
+    test_limit_traits();
     test_must_niche_traits();
     test_member_traits();
     test_engagement_flag_traits();
     test_inherited_traits();
     test_pointer_traits<int>();
     test_floating_point_traits<double>();
+    test_nan_traits<double, opt::qnan, opt::snan>();
+    test_nan_traits<double, opt::snan, opt::qnan>();
 }
