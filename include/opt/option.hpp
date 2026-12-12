@@ -902,10 +902,18 @@ namespace impl {
             static constexpr niche_index niche_count = 256;
 
             OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
-            static constexpr niche_index get_niche(const T* const value) noexcept {
+            static constexpr niche_index get_niche(const T* value) noexcept {
                 if (std::is_constant_evaluated()) {
                     return OPTION_BIT_CAST(std::uint64_t, *value) - niche_range_start;
                 }
+#if OPTION_CLANG && defined(__i386__) && !defined(__SSE2__)
+                if constexpr (SignalingNaN) {
+                    // On x86 without SSE2, LLVM can reuse a floating-point load for this memcpy causing miscompilation that quites the signaling NaN
+                    // Make the address opaque so x87 spill cannot quiet the sentinel (llvm/llvm-project#44497)
+                    // See https://godbolt.org/z/4Kdfon6Gn
+                    __asm__("" : "+r"(value));
+                }
+#endif
                 std::uint64_t repr;
                 std::memcpy(&repr, value, sizeof(T));
                 return repr - niche_range_start;
