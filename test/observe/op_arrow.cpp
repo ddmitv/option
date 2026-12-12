@@ -13,9 +13,9 @@ struct X {
 
 template<typename T>
 constexpr void test_contract() {
-    opt::option<T> opt;
-    check_only_meta(opt.operator->(), T*, noexcept);
-    check_only_meta(std::as_const(opt).operator->(), const T*, noexcept);
+    using O = opt::option<T>;
+    check_only_meta(std::declval<O&>().operator->(), T*, noexcept);
+    check_only_meta(std::declval<const O&>().operator->(), const T*, noexcept);
 }
 
 // TODO: test_ref

@@ -16,17 +16,17 @@ struct X {
 
 template <typename T>
 constexpr void test_contract() {
-    opt::option<T> o;
+    using O = opt::option<T>;
 
-    static_assert(std::is_same_v<decltype(o.value()), T&>);
-    static_assert(std::is_same_v<decltype(std::as_const(o).value()), const T&>);
-    static_assert(std::is_same_v<decltype(std::move(o).value()), T&&>);
-    static_assert(std::is_same_v<decltype(std::move(std::as_const(o)).value()), const T&&>);
+    static_assert(std::is_same_v<decltype(std::declval<O&>().value()), T&>);
+    static_assert(std::is_same_v<decltype(std::declval<const O&>().value()), const T&>);
+    static_assert(std::is_same_v<decltype(std::declval<O&&>().value()), T&&>);
+    static_assert(std::is_same_v<decltype(std::declval<const O&&>().value()), const T&&>);
 
-    static_assert(!noexcept(o.value()));
-    static_assert(!noexcept(std::as_const(o).value()));
-    static_assert(!noexcept(std::move(o).value()));
-    static_assert(!noexcept(std::move(std::as_const(o)).value()));
+    static_assert(!noexcept(std::declval<O&>().value()));
+    static_assert(!noexcept(std::declval<const O&>().value()));
+    static_assert(!noexcept(std::declval<O&&>().value()));
+    static_assert(!noexcept(std::declval<const O&&>().value()));
 }
 
 constexpr bool test() {

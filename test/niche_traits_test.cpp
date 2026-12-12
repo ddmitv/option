@@ -176,7 +176,7 @@ template<typename T>
 constexpr bool test_floating_point_traits() {
     using Limits = std::numeric_limits<T>;
     using Traits = opt::niche_traits<T, opt::standard>;
-    if constexpr (sizeof(T) == 8 && Limits::is_iec559 && Limits::has_signaling_NaN) {
+    if constexpr ((sizeof(T) == 8 || sizeof(T) == 4) && Limits::is_iec559 && Limits::has_signaling_NaN) {
         static_assert(Traits::niche_count > 1);
 
         T value = -T{0};
@@ -184,6 +184,8 @@ constexpr bool test_floating_point_traits() {
         value = Limits::infinity();
         check(Traits::get_niche(&value) >= Traits::niche_count);
         value = Limits::quiet_NaN();
+        check(Traits::get_niche(&value) >= Traits::niche_count);
+        value = Limits::signaling_NaN();
         check(Traits::get_niche(&value) >= Traits::niche_count);
         check_niche_round_trips<Traits>(value);
     } else {
@@ -195,20 +197,23 @@ constexpr bool test_floating_point_traits() {
 template<typename T, typename Policy, typename OtherPolicy>
 constexpr bool test_nan_traits() {
     using Limits = std::numeric_limits<T>;
-    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
-        using Traits = opt::niche_traits<T, Policy>;
-        using OtherTraits = opt::niche_traits<T, OtherPolicy>;
-        static_assert(Traits::niche_count > 1);
+    if constexpr (!Limits::is_iec559) {
+        return true;
+    }
+    using Traits = opt::niche_traits<T, Policy>;
+    using OtherTraits = opt::niche_traits<T, OtherPolicy>;
+    static_assert(Traits::niche_count > 1);
 
-        T value = Limits::quiet_NaN();
-        check(Traits::get_niche(&value) >= Traits::niche_count);
-        if constexpr (Limits::has_signaling_NaN) {
-            constexpr T signaling_nan = Limits::signaling_NaN();
-            check(Traits::get_niche(&signaling_nan) >= Traits::niche_count);
-        }
-        check_niche_round_trips<Traits>(value);
+    T value = Limits::quiet_NaN();
+    check(Traits::get_niche(&value) >= Traits::niche_count);
+    if constexpr (Limits::has_signaling_NaN) {
+        constexpr T signaling_nan = Limits::signaling_NaN();
+        check(Traits::get_niche(&signaling_nan) >= Traits::niche_count);
+    }
+    check_niche_round_trips<Traits>(value);
+    Traits::set_niche(&value, 0);
 
-        Traits::set_niche(&value, 0);
+    if constexpr (sizeof(T) == 8) {
         // GCC's runtime bit_cast can load the double through x87, which quiets a signaling NaN.
         constexpr std::uint64_t exponent_mask = 0x7ff0000000000000;
         constexpr std::uint64_t significand_mask = 0x000fffffffffffff;
@@ -216,6 +221,21 @@ constexpr bool test_nan_traits() {
         std::uint64_t repr;
         if (std::is_constant_evaluated()) {
             repr = std::bit_cast<std::uint64_t>(value);
+        } else {
+            std::memcpy(&repr, &value, sizeof(repr));
+        }
+        check((repr & exponent_mask) == exponent_mask);
+        check((repr & significand_mask) != 0);
+        check(((repr & quiet_bit) != 0) == (std::is_same_v<Policy, opt::qnan>));
+        check(OtherTraits::get_niche(&value) >= OtherTraits::niche_count);
+    }
+    if constexpr (sizeof(T) == 4) {
+        constexpr std::uint32_t exponent_mask = 0x7f800000;
+        constexpr std::uint32_t significand_mask = 0x007fffff;
+        constexpr std::uint32_t quiet_bit = 0x00400000;
+        std::uint32_t repr;
+        if (std::is_constant_evaluated()) {
+            repr = std::bit_cast<std::uint32_t>(value);
         } else {
             std::memcpy(&repr, &value, sizeof(repr));
         }
@@ -235,9 +255,14 @@ void niche_traits_test_suite() {
     static_assert(test_must_niche_traits());
     static_assert(test_inherited_traits());
     static_assert(test_floating_point_traits<double>());
-    static_assert(test_floating_point_traits<float>());
     static_assert(test_nan_traits<double, opt::qnan, opt::snan>());
     static_assert(test_nan_traits<double, opt::snan, opt::qnan>());
+    static_assert(test_nan_traits<float, opt::qnan, opt::snan>());
+#if !OPTION_MSVC || OPTION_CLANG
+    // MSVC can only write the binary32 signaling sentinel at runtime.
+    static_assert(test_floating_point_traits<float>());
+    static_assert(test_nan_traits<float, opt::snan, opt::qnan>());
+#endif
 
     test_sentinel_traits();
     test_limit_traits();
@@ -247,6 +272,9 @@ void niche_traits_test_suite() {
     test_inherited_traits();
     test_pointer_traits<int>();
     test_floating_point_traits<double>();
+    test_floating_point_traits<float>();
     test_nan_traits<double, opt::qnan, opt::snan>();
     test_nan_traits<double, opt::snan, opt::qnan>();
+    test_nan_traits<float, opt::qnan, opt::snan>();
+    test_nan_traits<float, opt::snan, opt::qnan>();
 }

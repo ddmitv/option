@@ -928,6 +928,48 @@ namespace impl {
                 }
             }
         };
+        template<typename T, bool SignalingNaN>
+        struct float32 {
+        private:
+            // negative IEEE 754 binary32 signaling/quiet NaNs
+            static constexpr std::uint32_t niche_range_start = SignalingNaN ? 0xff80de00u : 0xffc0de00u;
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static constexpr niche_index get_niche(const T* value) noexcept {
+                if (std::is_constant_evaluated()) {
+                    return OPTION_BIT_CAST(std::uint32_t, *value) - niche_range_start;
+                }
+#if OPTION_CLANG && defined(__i386__) && !defined(__SSE2__)
+                if constexpr (SignalingNaN) {
+                    // On x86 without SSE2, LLVM can reuse a floating-point load for this memcpy causing miscompilation that quites the signaling NaN
+                    // Make the address opaque so x87 spill cannot quiet the sentinel (llvm/llvm-project#44497)
+                    // See https://godbolt.org/z/4Kdfon6Gn
+                    __asm__("" : "+r"(value));
+                }
+#endif
+                std::uint32_t repr;
+                std::memcpy(&repr, value, sizeof(T));
+                return repr - niche_range_start;
+            }
+            static constexpr void set_niche(T* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const std::uint32_t repr = static_cast<std::uint32_t>(niche_range_start + index);
+#if OPTION_MSVC && !OPTION_CLANG
+                // MSVC quiets binary32 signaling NaNs during constexpr bit_cast.
+                // Keep the same sentinel as clang-cl and use the runtime path for it.
+                if constexpr (!SignalingNaN)
+#endif
+                {
+                    if (std::is_constant_evaluated()) {
+                        std::construct_at(value, (OPTION_BIT_CAST(T, repr))); // parentheses around OPTION_BIT_CAST are required due to MSVC parsing bug
+                        return;
+                    }
+                }
+                std::memcpy(value, &repr, sizeof(repr));
+            }
+        };
     }
 
     template<typename T>
@@ -946,8 +988,9 @@ namespace impl {
                 return no_niches{};
             } else if constexpr (sizeof(T) == 8) {
                 return float64<T, limits::has_signaling_NaN>{};
+            } else if constexpr (sizeof(T) == 4) {
+                return float32<T, limits::has_signaling_NaN>{};
             } else {
-                // TODO: float32_sNaN for sizeof(T) == 4
                 return no_niches{};
             }
         } else if constexpr (opt::is_option_v<T>) {
@@ -1025,10 +1068,16 @@ template<typename T>
 struct niche_traits<T, min> : niche_traits<T, niche<(std::numeric_limits<T>::min)()>> {};
 
 template<typename T> requires (sizeof(T) == 8)
-struct niche_traits<T, qnan> : impl::policy_strategies::float64<T, false> {};
+struct niche_traits<T, qnan> : impl::policy_strategies::float64<T, /*SignalingNaN=*/false> {};
 
 template<typename T> requires (sizeof(T) == 8)
-struct niche_traits<T, snan> : impl::policy_strategies::float64<T, true> {};
+struct niche_traits<T, snan> : impl::policy_strategies::float64<T, /*SignalingNaN=*/true> {};
+
+template<typename T> requires (sizeof(T) == 4)
+struct niche_traits<T, qnan> : impl::policy_strategies::float32<T, /*SignalingNaN=*/false> {};
+
+template<typename T> requires (sizeof(T) == 4)
+struct niche_traits<T, snan> : impl::policy_strategies::float32<T, /*SignalingNaN=*/true> {};
 
 // https://eel.is/c++draft/optional
 

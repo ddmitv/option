@@ -272,7 +272,7 @@ void test_nested_niches() {
     check(middle.has_value());
     check(!middle->has_value());
 
-    opt.emplace(std::in_place, std::in_place, 5);
+    opt.emplace(std::in_place, std::in_place, typename Inner::value_type{5});
     check(opt.has_value());
     auto& engaged_middle = *opt;
     check(engaged_middle.has_value());
@@ -385,63 +385,70 @@ constexpr bool test_cv_conversion() {
 template<typename T>
 void test_floating_point_niche() {
     using Limits = std::numeric_limits<T>;
-    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
-        using O = opt::option<T>;
-        static_assert(sizeof(O) == sizeof(T));
-        static_assert(alignof(O) == alignof(T));
+    using O = opt::option<T>;
+    static_assert(sizeof(O) == sizeof(T));
+    static_assert(alignof(O) == alignof(T));
 
+#if OPTION_MSVC && !OPTION_CLANG
+    // MSVC can only write the binary32 signaling sentinel at runtime.
+    if constexpr (sizeof(T) != 4 || !Limits::has_signaling_NaN)
+#endif
+    {
         constexpr O empty;
         static_assert(!empty.has_value());
-        constexpr O engaged(T{5});
-        static_assert(engaged.has_value());
         static_assert(test_cv_conversion<T>());
-        test_cv_conversion<T>();
-
-        O opt(opt::none);
-        check(!opt.has_value());
-        opt.emplace(-T{0});
-        check(opt.has_value());
-        check(*opt == T{0});
-        check(std::signbit(*opt));
-
-        opt.emplace(Limits::quiet_NaN());
-        check(opt.has_value());
-        check(std::isnan(*opt));
-        opt.reset();
-        check(!opt.has_value());
-
-        test_nested_niches<O>();
     }
+    constexpr O engaged(T{5});
+    static_assert(engaged.has_value());
+    test_cv_conversion<T>();
+
+    O opt(opt::none);
+    check(!opt.has_value());
+    opt.emplace(-T{0});
+    check(opt.has_value());
+    check(*opt == T{0});
+    check(std::signbit(*opt));
+
+    opt.emplace(Limits::quiet_NaN());
+    check(opt.has_value());
+    check(std::isnan(*opt));
+    opt.reset();
+    check(!opt.has_value());
+
+    test_nested_niches<O>();
 }
 
 template<typename T, typename Policy>
 void test_nan_niche() {
     using Limits = std::numeric_limits<T>;
-    if constexpr (sizeof(T) == 8 && Limits::is_iec559) {
-        using O = opt::option<T, Policy>;
-        static_assert(sizeof(O) == sizeof(T));
-        static_assert(alignof(O) == alignof(T));
+    using O = opt::option<T, Policy>;
+    static_assert(sizeof(O) == sizeof(T));
+    static_assert(alignof(O) == alignof(T));
 
+#if OPTION_MSVC && !OPTION_CLANG
+    if constexpr (sizeof(T) != 4 || !std::is_same_v<Policy, opt::snan>)
+#endif
+    {
         constexpr O empty;
         static_assert(!empty.has_value());
-        constexpr O engaged(T{5});
-        static_assert(engaged.has_value());
-
-        O o;
-        check(!o.has_value());
-        o.emplace(Limits::quiet_NaN());
-        check(o.has_value());
-        check(std::isnan(*o));
-        o.emplace(Limits::signaling_NaN());
-        check(o.has_value());
-        check(std::isnan(*o));
-        o.reset();
-        check(!o.has_value());
-        o.reset();
-        check(!o.has_value());
-
-        test_nested_niches<O>();
     }
+    constexpr O engaged(T{5});
+    static_assert(engaged.has_value());
+
+    O o;
+    check(!o.has_value());
+    o.emplace(Limits::quiet_NaN());
+    check(o.has_value());
+    check(std::isnan(*o));
+    o.emplace(Limits::signaling_NaN());
+    check(o.has_value());
+    check(std::isnan(*o));
+    o.reset();
+    check(!o.has_value());
+    o.reset();
+    check(!o.has_value());
+
+    test_nested_niches<O>();
 }
 
 }
@@ -466,6 +473,9 @@ void niche_test_suite() {
     test_exhausted_niche();
     test_pointer_niche();
     test_floating_point_niche<double>();
+    test_floating_point_niche<float>();
     test_nan_niche<double, opt::qnan>();
     test_nan_niche<double, opt::snan>();
+    test_nan_niche<float, opt::qnan>();
+    test_nan_niche<float, opt::snan>();
 }
