@@ -547,6 +547,34 @@ namespace lwg4370 {
     }
 } // namespace lwg4370
 
+constexpr bool test_policy_comparisons() {
+    using Sentinel = opt::option<int, opt::niche<-1>>;
+    using OtherSentinel = opt::option<int, opt::niche<-2>>;
+    using Flag = opt::option<int, opt::flag>;
+    using Order = std::strong_ordering;
+
+    const Sentinel empty;
+    const Sentinel engaged{42};
+    check(test_order(empty, Sentinel{}, Order::equal));
+    check(test_order(engaged, Sentinel{43}, Order::less));
+
+    // Different policies can represent equal states with different bytes, or
+    // use the same bytes to represent an engaged value and an empty option.
+    check(test_order(empty, OtherSentinel{}, Order::equal));
+    check(test_order(empty, OtherSentinel{-1}, Order::less));
+    check(test_order(engaged, OtherSentinel{42}, Order::equal));
+    check(test_order(empty, Flag{}, Order::equal));
+    check(test_order(engaged, Flag{42}, Order::equal));
+    check(test_order(engaged, opt::option<long>{43L}, Order::less));
+
+    check(test_order(empty, opt::none, Order::equal));
+    check(test_order(engaged, opt::none, Order::greater));
+    check(test_order(empty, -1, Order::less));
+    check(test_order(engaged, 42, Order::equal));
+    check(test_order(engaged, 41, Order::greater));
+    return true;
+}
+
 }
 
 void relops_test_suite() {
@@ -573,4 +601,7 @@ void relops_test_suite() {
 
     static_assert(lwg4370::test());
     lwg4370::test();
+
+    static_assert(test_policy_comparisons());
+    test_policy_comparisons();
 }

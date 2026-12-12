@@ -1505,14 +1505,15 @@ namespace impl {
 }
 
 // https://eel.is/c++draft/optional#lib:operator==,optional
-template<typename T1, typename T2> OPTION_NO_SANITIZE("bool")
-constexpr bool operator==(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2> OPTION_NO_SANITIZE("bool")
+constexpr bool operator==(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() == y.get() } -> impl::core_convertible_to<bool>;
 } {
-    // branchless fast path; unsafe for volatile T (unelidable read of inactive union member)
-    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+    // Only small integral values with the same flag-based layout have a shared canonical representation.
+    // Volatile values are excluded because reads of inactive union members can't be elided.
+    if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_SAME(OPTION_REMOVE_CV(T1), OPTION_REMOVE_CV(T2))
+        && option<T1, P1>::traits_type::niche_count == 0 && option<T2, P2>::traits_type::niche_count == 0
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
-        && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2))
     {
         if (!std::is_constant_evaluated()) {
@@ -1551,8 +1552,8 @@ constexpr bool operator==(const option<T1>& x, const option<T2>& y) requires req
     return x.get() == y.get();
 }
 // https://eel.is/c++draft/optional#lib:operator!=,optional
-template<typename T1, typename T2>
-constexpr bool operator!=(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2>
+constexpr bool operator!=(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() != y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (!x.has_value()) {
@@ -1564,8 +1565,8 @@ constexpr bool operator!=(const option<T1>& x, const option<T2>& y) requires req
     return x.get() != y.get();
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2>
+constexpr bool operator<(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() < y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (!y.has_value()) {
@@ -1577,8 +1578,8 @@ constexpr bool operator<(const option<T1>& x, const option<T2>& y) requires requ
     return x.get() < y.get();
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2>
+constexpr bool operator>(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() > y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (!x.has_value()) {
@@ -1590,8 +1591,8 @@ constexpr bool operator>(const option<T1>& x, const option<T2>& y) requires requ
     return x.get() > y.get();
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<=(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2>
+constexpr bool operator<=(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() <= y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (!x.has_value()) {
@@ -1603,8 +1604,8 @@ constexpr bool operator<=(const option<T1>& x, const option<T2>& y) requires req
     return x.get() <= y.get();
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>=(const option<T1>& x, const option<T2>& y) requires requires {
+template<typename T1, typename P1, typename T2, typename P2>
+constexpr bool operator>=(const option<T1, P1>& x, const option<T2, P2>& y) requires requires {
     { x.get() >= y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (!y.has_value()) {
@@ -1617,8 +1618,8 @@ constexpr bool operator>=(const option<T1>& x, const option<T2>& y) requires req
 }
 
 // https://eel.is/c++draft/optional#lib:operator%3c=%3e,optional
-template<typename T1, typename T2> requires std::three_way_comparable_with<T1, T2>
-constexpr std::compare_three_way_result_t<T1, T2> operator<=>(const option<T1>& x, const option<T2>& y) {
+template<typename T1, typename P1, typename T2, typename P2> requires std::three_way_comparable_with<T1, T2>
+constexpr std::compare_three_way_result_t<T1, T2> operator<=>(const option<T1, P1>& x, const option<T2, P2>& y) {
     if (x.has_value() && y.has_value()) {
         return x.get() <=> y.get();
     }
@@ -1626,14 +1627,14 @@ constexpr std::compare_three_way_result_t<T1, T2> operator<=>(const option<T1>& 
 }
 
 // https://eel.is/c++draft/optional#lib:operator==,optional_
-template<typename T>
-constexpr bool operator==(const option<T>& x, const none_t) noexcept {
+template<typename T, typename P>
+constexpr bool operator==(const option<T, P>& x, const none_t) noexcept {
     return !x.has_value();
 }
 
 // https://eel.is/c++draft/optional#lib:operator%3c=%3e,optional_
-template<typename T>
-constexpr std::strong_ordering operator<=>(const option<T>& x, const none_t) noexcept {
+template<typename T, typename P>
+constexpr std::strong_ordering operator<=>(const option<T, P>& x, const none_t) noexcept {
     return x.has_value() <=> false;
 }
 
@@ -1642,12 +1643,12 @@ constexpr std::strong_ordering operator<=>(const option<T>& x, const none_t) noe
 
 // should use impl::is_derived_from_option instead of is_option_v for comparison operators with T?
 
-template<typename T1, typename T2> OPTION_NO_SANITIZE("bool")
-constexpr bool operator==(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2> OPTION_NO_SANITIZE("bool")
+constexpr bool operator==(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() == y } -> impl::core_convertible_to<bool>;
 } {
-    // see operator==(const option<T1>&, const option<T2>&) above
     if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+        && option<T1, P1>::traits_type::niche_count == 0
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
         && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
@@ -1662,14 +1663,14 @@ constexpr bool operator==(const option<T1>& x, const T2& y) requires (!is_option
     return false;
 }
 
-template<typename T1, typename T2> OPTION_NO_SANITIZE("bool")
-constexpr bool operator==(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2> OPTION_NO_SANITIZE("bool")
+constexpr bool operator==(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x == y.get() } -> impl::core_convertible_to<bool>;
 } {
-    // see operator==(const option<T1>&, const option<T2>&) above
     if constexpr (OPTION_IS_INTEGRAL(T1) && OPTION_IS_INTEGRAL(T2)
+        && option<T2, P2>::traits_type::niche_count == 0
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
-        && sizeof(T2) <+ OPTION_CANONICAL_REPR_THRESHOLD
+        && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
         if (!std::is_constant_evaluated()) {
             // improves codegen (requires no_sanitize("bool") attribute)
@@ -1682,8 +1683,8 @@ constexpr bool operator==(const T1& x, const option<T2>& y) requires (!is_option
     return false;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator!=(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2>
+constexpr bool operator!=(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() != y } -> impl::core_convertible_to<bool>;
 } {
     if (x.has_value()) {
@@ -1692,8 +1693,8 @@ constexpr bool operator!=(const option<T1>& x, const T2& y) requires (!is_option
     return true;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator!=(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2>
+constexpr bool operator!=(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x != y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (y.has_value()) {
@@ -1702,8 +1703,8 @@ constexpr bool operator!=(const T1& x, const option<T2>& y) requires (!is_option
     return true;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2>
+constexpr bool operator<(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() < y } -> impl::core_convertible_to<bool>;
 } {
     if (x.has_value()) {
@@ -1712,8 +1713,8 @@ constexpr bool operator<(const option<T1>& x, const T2& y) requires (!is_option_
     return true;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2>
+constexpr bool operator<(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x < y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (y.has_value()) {
@@ -1722,8 +1723,8 @@ constexpr bool operator<(const T1& x, const option<T2>& y) requires (!is_option_
     return false;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<=(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2>
+constexpr bool operator<=(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() <= y } -> impl::core_convertible_to<bool>;
 } {
     if (x.has_value()) {
@@ -1732,8 +1733,8 @@ constexpr bool operator<=(const option<T1>& x, const T2& y) requires (!is_option
     return true;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator<=(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2>
+constexpr bool operator<=(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x <= y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (y.has_value()) {
@@ -1742,8 +1743,8 @@ constexpr bool operator<=(const T1& x, const option<T2>& y) requires (!is_option
     return false;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2>
+constexpr bool operator>(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() > y } -> impl::core_convertible_to<bool>;
 } {
     if (x.has_value()) {
@@ -1752,8 +1753,8 @@ constexpr bool operator>(const option<T1>& x, const T2& y) requires (!is_option_
     return false;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2>
+constexpr bool operator>(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x > y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (y.has_value()) {
@@ -1762,8 +1763,8 @@ constexpr bool operator>(const T1& x, const option<T2>& y) requires (!is_option_
     return true;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>=(const option<T1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
+template<typename T1, typename P1, typename T2>
+constexpr bool operator>=(const option<T1, P1>& x, const T2& y) requires (!is_option_v<T2>) && requires {
     { x.get() >= y } -> impl::core_convertible_to<bool>;
 } {
     if (x.has_value()) {
@@ -1772,8 +1773,8 @@ constexpr bool operator>=(const option<T1>& x, const T2& y) requires (!is_option
     return false;
 }
 
-template<typename T1, typename T2>
-constexpr bool operator>=(const T1& x, const option<T2>& y) requires (!is_option_v<T1>) && requires {
+template<typename T1, typename T2, typename P2>
+constexpr bool operator>=(const T1& x, const option<T2, P2>& y) requires (!is_option_v<T1>) && requires {
     { x >= y.get() } -> impl::core_convertible_to<bool>;
 } {
     if (y.has_value()) {
@@ -1786,8 +1787,8 @@ namespace impl {
     // https://eel.is/c++draft/optional#concept:is-derived-from-optional
 #if OPTION_MSVC // workaround for msvc
     // https://github.com/microsoft/STL/blob/da52dc0fcadbd83690cfd1ed32408d2847439493/stl/inc/optional#L1012-L1020
-    template<typename U>
-    void is_derived_from_option_helper(const option<U>&);
+    template<typename U, typename P>
+    void is_derived_from_option_helper(const option<U, P>&);
 
     template<typename T>
     concept is_derived_from_option = requires(const T& x) {
@@ -1796,14 +1797,14 @@ namespace impl {
 #else
     template<typename T>
     concept is_derived_from_option = requires(const T& x) {
-        []<typename U>(const option<U>&) {}(x);
+        []<typename U, typename P>(const option<U, P>&) {}(x);
     };
 #endif
 }
 
 // https://eel.is/c++draft/optional#lib:operator%3c=%3e,optional__
-template<typename T1, typename T2> requires (!impl::is_derived_from_option<T2> && std::three_way_comparable_with<T1, T2>)
-constexpr std::compare_three_way_result_t<T1, T2> operator<=>(const option<T1>& x, const T2& y) {
+template<typename T1, typename P1, typename T2> requires (!impl::is_derived_from_option<T2> && std::three_way_comparable_with<T1, T2>)
+constexpr std::compare_three_way_result_t<T1, T2> operator<=>(const option<T1, P1>& x, const T2& y) {
     return x.has_value() ? x.get() <=> y : std::strong_ordering::less;
 }
 
