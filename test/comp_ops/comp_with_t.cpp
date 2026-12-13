@@ -20,9 +20,9 @@ namespace equal {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_eq(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_eq(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_equal<const T, const U>) {
             result = t == u;
         }
@@ -43,8 +43,8 @@ namespace equal {
     static_assert(!has_equal<opt::option<non_comparable>, non_comparable>);
     static_assert(!has_equal<opt::option<equality_comparable>, non_comparable>);
 
-    static_assert(try_cmp_eq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_eq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{true});
+    static_assert(try_cmp_eq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_eq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{true});
 
     struct X {
         int value;
@@ -124,9 +124,9 @@ namespace greater {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_gt(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_gt(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_greater<const T, const U>) {
             result = t > u;
         }
@@ -148,8 +148,8 @@ namespace greater {
     static_assert(!has_greater<totally_ordered, opt::option<non_comparable>>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_gt(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_gt(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{false});
+    static_assert(try_cmp_gt(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_gt(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{false});
 
     struct X {
         int value;
@@ -209,9 +209,9 @@ namespace greater_equal {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_gteq(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_gteq(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_greater_equal<const T, const U>) {
             result = t >= u;
         }
@@ -233,8 +233,8 @@ namespace greater_equal {
     static_assert(!has_greater_equal<opt::option<non_comparable>, totally_ordered>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_gteq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_gteq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{true});
+    static_assert(try_cmp_gteq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_gteq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{true});
 
     struct X {
         int value;
@@ -294,9 +294,9 @@ namespace less {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_lt(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_lt(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_less<const T, const U>) {
             result = t < u;
         }
@@ -318,8 +318,8 @@ namespace less {
     static_assert(!has_less<opt::option<non_comparable>, totally_ordered>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_lt(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_lt(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{false});
+    static_assert(try_cmp_lt(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_lt(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{false});
 
     struct X {
         int value;
@@ -379,9 +379,9 @@ namespace less_equal {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_lteq(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_lteq(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_less_equal<const T, const U>) {
             result = t <= u;
         }
@@ -403,8 +403,8 @@ namespace less_equal {
     static_assert(!has_less_equal<opt::option<non_comparable>, totally_ordered>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_lteq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_lteq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{true});
+    static_assert(try_cmp_lteq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_lteq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{true});
 
     struct X {
         int value;
@@ -464,9 +464,9 @@ namespace not_equal {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_neq(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_neq(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_not_equal<const T, const U>) {
             result = t != u;
         }
@@ -488,8 +488,8 @@ namespace not_equal {
     static_assert(!has_not_equal<opt::option<non_comparable>, totally_ordered>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_neq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_neq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{false});
+    static_assert(try_cmp_neq(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_neq(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{false});
 
     struct X {
         int value;
@@ -577,9 +577,9 @@ namespace three_way {
     }
 
     template<typename T, typename U>
-    constexpr opt::option<bool> try_cmp_three_way(const T& t, const U& u) {
+    constexpr opt::option<bool, opt::flag> try_cmp_three_way(const T& t, const U& u) {
         // the function is written like because of -Wconsumed
-        opt::option<bool> result;
+        opt::option<bool, opt::flag> result;
         if constexpr (has_spaceship<const T, const U>) {
             result = (t <=> u) == 0;
         }
@@ -601,8 +601,8 @@ namespace three_way {
     static_assert(!has_spaceship<opt::option<SomeInt>, non_comparable>);
 
     // LWG4072: avoid ambiguity with optional's own comparison operators
-    static_assert(try_cmp_three_way(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool>{});
-    static_assert(try_cmp_three_way(opt::option<int>{}, opt::option<int>{}) == opt::option<bool>{true});
+    static_assert(try_cmp_three_way(opt::option<int>{}, opt::option<tester>{}) == opt::option<bool, opt::flag>{});
+    static_assert(try_cmp_three_way(opt::option<int>{}, opt::option<int>{}) == opt::option<bool, opt::flag>{true});
 
     constexpr void test_custom_integral() {
         {

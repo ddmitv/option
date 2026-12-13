@@ -1003,6 +1003,10 @@ namespace impl {
             return no_niches{};
         }
     }
+    template<>
+    constexpr auto detemine_niche_strategy<bool>() {
+        return policy_strategies::boolean{};
+    }
 }
 
 // describes ways to access niche states of a type T with standard policy

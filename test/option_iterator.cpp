@@ -158,7 +158,7 @@ concept only_no_iterator = !has_iterator<T> && !has_const_iterator<T>;
 template<typename T>
 constexpr void test_iterator(std::decay_t<T> v) {
     {
-        opt::option<T> o{v};
+        opt::option<T, opt::flag> o{v};
         static_assert(std::ranges::range<decltype(o)>);
 
         auto it1 = o.begin();
@@ -181,8 +181,8 @@ constexpr void test_iterator(std::decay_t<T> v) {
         static_assert(std::is_same_v<typename decltype(it2)::reference, const std::remove_reference_t<T>&>);
     }
     {
-        const opt::option<T> o1{opt::none};
-        opt::option<T> o2{opt::none};
+        const opt::option<T, opt::flag> o1{opt::none};
+        opt::option<T, opt::flag> o2{opt::none};
 
         check(std::ranges::size(o1) == 0);
         check(std::ranges::size(o2) == 0);
@@ -192,7 +192,7 @@ constexpr void test_iterator(std::decay_t<T> v) {
         // static_assert(std::format_kind<opt::option<T>> == true);
     }
     {
-        opt::option<T> o{v};
+        opt::option<T, opt::flag> o{v};
         check(o.begin() != o.end());
         o.reset();
         check(o.begin() == o.end());
@@ -201,7 +201,7 @@ constexpr void test_iterator(std::decay_t<T> v) {
         check(*(o.begin()) == v);
     }
     {
-        opt::option<T> o{v};
+        opt::option<T, opt::flag> o{v};
         auto it1 = o.begin();
         auto it2 = o.begin();
         auto it3 = o.end();
