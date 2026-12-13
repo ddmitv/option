@@ -263,25 +263,27 @@ std::optional<int64_t> std_optional_make_from_int64_sum(int64_t x, int64_t y) {
 //'[option_bool_empty]
 //'@if $x64 & $clang-cl
 //' mov rax, rcx
-//' mov word ptr [rcx], 0
+//' mov byte ptr [rcx], 2
 //' ret
 //'@if $x64 & $msvc
-//' xor eax, eax
-//' mov [rcx], ax
+//' mov byte ptr [rcx], 2
 //' mov rax, rcx
 //' ret
-//'@if $x64 & ($clang[16..] | $gcc)
-//' xor eax, eax
+//'@if $x64 & $clang[16..]
+//' mov al, 2
 //' ret
 //'@if $x64 & $clang[..16]
 //' mov rax, rdi
-//' mov word ptr [rdi], 0
+//' mov byte ptr [rdi], 2
+//' ret
+//'@if $x64 & $gcc
+//' mov eax, 2
 //' ret
 //'@if $arm64 & $gcc
-//' mov w0, 0
+//' mov w0, 2
 //' ret
 //'@if $arm64 & $clang
-//' mov w0, wzr
+//' mov w0, 2
 //' ret
 opt::option<bool> option_bool_empty() {
     return opt::none;
@@ -481,26 +483,28 @@ std::optional<int64_t> std_optional_int64_empty() {
 
 //'[option_bool_default]
 //'@if $x64 & $msvc
-//' xor eax, eax
-//' mov [rcx], ax
+//' mov byte ptr [rcx], 2
 //' mov rax, rcx
 //' ret
 //'@if $x64 & $clang-cl
 //' mov rax, rcx
-//' mov word ptr [rcx], 0
+//' mov byte ptr [rcx], 2
 //' ret
-//'@if $x64 & ($clang[16..] | $gcc)
-//' xor eax, eax
+//'@if $x64 & $clang[16..]
+//' mov al, 2
 //' ret
 //'@if $x64 & $clang[..16]
 //' mov rax, rdi
-//' mov word ptr [rdi], 0
+//' mov byte ptr [rdi], 2
+//' ret
+//'@if $x64 & $gcc
+//' mov eax, 2
 //' ret
 //'@if $arm64 & $gcc
-//' mov w0, 0
+//' mov w0, 2
 //' ret
 //'@if $arm64 & $clang
-//' mov w0, wzr
+//' mov w0, 2
 //' ret
 opt::option<bool> option_bool_default() {
     return {};
@@ -6414,7 +6418,7 @@ std::optional<size_t> std_optional_find_index_of_value(const int* array, size_t 
 //' add rsp, 40
 //' ret
 //' .L0:
-//' call ?throw_bad_option@impl@opt@@YAXXZ
+//' call ?throw_bad_option@impl@v1@opt@@YAXXZ
 //' int3
 //'@if $arm64 & $gcc[13..]
 //' ldrb w1, [x0, 4]

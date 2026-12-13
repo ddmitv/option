@@ -1579,17 +1579,18 @@ bool std_optional_int64_equal_with_value(const std::optional<int64_t>& a, int64_
 //' ret
 //'@if $x64 & $windows & $gcc
 //' mov eax, edx
-//' mov [rsp + 8], ecx
+//' mov r8d, ecx
+//' mov ecx, edx
 //' shr eax, 16
-//' mov [rsp + 16], edx
+//' mov edx, eax
 //' test al, al
 //' je .L0
-//' cmp byte ptr [rsp + 10], 0
+//' test r8d, 16711680
 //' je .L0
-//' movzx eax, [rsp + 16]
-//' cmp [rsp + 8], ax
-//' setl al
+//' cmp r8w, cx
+//' setl dl
 //' .L0:
+//' mov eax, edx
 //' ret
 //'@if $x64 & $msvc
 //' mov eax, edx
@@ -2203,17 +2204,20 @@ bool std_optional_int16_less(std::optional<int16_t> a, std::optional<int16_t> b)
 //' ret
 //'@if $x64 & $windows & $gcc
 //' mov rax, rdx
-//' mov [rsp + 8], rcx
+//' mov r8, rcx
+//' mov rcx, rdx
 //' shr rax, 32
-//' mov [rsp + 16], rdx
+//' mov edx, eax
 //' test al, al
 //' je .L0
-//' cmp byte ptr [rsp + 12], 0
+//' mov rax, r8
+//' shr rax, 32
+//' test al, al
 //' je .L0
-//' mov eax, [rsp + 16]
-//' cmp [rsp + 8], eax
-//' setl al
+//' cmp r8d, ecx
+//' setl dl
 //' .L0:
+//' mov eax, edx
 //' ret
 //'@if $x64 & $msvc
 //' mov rax, rdx
