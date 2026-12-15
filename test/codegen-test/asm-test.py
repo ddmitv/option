@@ -54,28 +54,33 @@ def main() -> None:
     total_functions: int = 0
     for src_file_str in src_files:
         src_file: Path = Path(src_file_str.strip())
-        with src_file.open() as f:
-            parsed_target_asm: dict[SourceLine, list[SourceLine]] = parse_target_asm(f)
+        try:
+            with src_file.open() as f:
+                parsed_target_asm: dict[str, TargetFunction] = parse_target_asm(f)
+        except PreprocessorError as e:
+            print(f'At {src_file.name}: {e}', file=sys.stderr)
+            has_errors = True
+            continue
         
-        preprocessed_target_asm: dict[SourceLine, PreprocessedAsm] = {}
+        preprocessed_target_asm: dict[str, PreprocessedAsm] = {}
         has_preprocessor_error = False
-        for func_name, insts in parsed_target_asm.items():
+        for func_name, function in parsed_target_asm.items():
             try:
-                preprocessed_target_asm[func_name] = preprocess_target_asm(insts, expr_symbols)
+                preprocessed_target_asm[func_name] = preprocess_target_asm(function.instructions, expr_symbols)
             except PreprocessorError as e:
-                print(f'At {src_file.name}:{func_name.number}, "{func_name.text}":\n  {e}', file=sys.stderr)
+                print(f'At {src_file.name}:{function.source_line.number}, "{func_name}":\n  {e}', file=sys.stderr)
                 has_errors = True
                 has_preprocessor_error = True
         if has_preprocessor_error:
             continue
 
         for func_name, preprocessed_asm in preprocessed_target_asm.items():
-            actual_lines: list[str] | None = normalized_asm.get(func_name.text)
+            actual_lines: list[str] | None = normalized_asm.get(func_name)
             if actual_lines is None:
                 print(f'Error: function "{func_name}" expected but not found in generated assembly', file=sys.stderr)
                 has_errors = True
                 continue
-            if not compare_disassembly(func_name, src_file, preprocessed_asm, actual_lines):
+            if not compare_disassembly(parsed_target_asm[func_name].source_line, src_file, preprocessed_asm, actual_lines):
                 has_errors = True
             total_functions += 1
 
@@ -113,6 +118,11 @@ target_arch: TargetArch = TargetArch.UNKNOWN
 class SourceLine:
     number: int
     text: str
+
+@dataclass
+class TargetFunction:
+    source_line: SourceLine
+    instructions: list[SourceLine]
 
 Version = tuple[int, int, int, int]
 Symbol = Version | bool | None
@@ -336,19 +346,25 @@ def normalize_asm(insts: list[str]) -> list[str]:
     new_insts = [re.sub(label_pattern, label_repl, inst) for inst in new_insts]
     return new_insts
 
-def parse_target_asm(file: TextIO) -> dict[SourceLine, list[SourceLine]]:
-    parsed_functions: dict[SourceLine, list[SourceLine]] = {}
-    current_statements: list[SourceLine] | None = None
+def parse_target_asm(file: TextIO) -> dict[str, TargetFunction]:
+    parsed_functions: dict[str, TargetFunction] = {}
+    current_function: TargetFunction | None = None
     for i, line in enumerate(file, start=1):
         if not line.startswith(TARGET_ASM_PREFIX):
             continue
         line = line[len(TARGET_ASM_PREFIX):].strip()
+
         func_match = re.fullmatch(r'\[(\w+)\]', line)
         if func_match is not None:
-            current_statements = []
-            parsed_functions[SourceLine(i, func_match[1])] = current_statements
-        elif current_statements is not None:
-            current_statements.append(SourceLine(i, line))
+            func_name = func_match[1]
+            if func_name in parsed_functions:
+                first_line = parsed_functions[func_name].source_line.number
+                raise PreprocessorError(f'Duplicate function "{func_name}" (first defined at line {first_line}, again at line {i})')
+            
+            current_function = TargetFunction(source_line=SourceLine(i, func_name), instructions=[])
+            parsed_functions[func_name] = current_function
+        elif current_function is not None:
+            current_function.instructions.append(SourceLine(i, line))
 
     return parsed_functions
 
