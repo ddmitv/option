@@ -1,7 +1,8 @@
 
 add_library(option-codegen-test
-    "sample.cpp"
-    "operators.cpp"
+    sample.cpp
+    operators.cpp
+    niches.cpp
 )
 target_link_libraries(option-codegen-test PRIVATE option)
 
