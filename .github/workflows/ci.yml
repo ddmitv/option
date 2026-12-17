@@ -85,6 +85,12 @@ jobs:
               ;;
           esac
 
+          strict_fp_flags='-ffp-model=strict'
+          if [[ '${{ matrix.arch }}' == 'arm64' ]] && (( llvm < 16 )); then
+            # Full strict floating-point support on AArch64 starts with Clang 16.
+            strict_fp_flags='-fno-fast-math -ffp-contract=off'
+          fi
+
           # UBSan-family checks plus the generic sanitizer options shared by the address and
           # hwaddress builds (frame pointers, fatal errors, ignorelist, strict flex arrays)
           ubsan_flags='-fno-omit-frame-pointer -fno-optimize-sibling-calls'
@@ -104,24 +110,26 @@ jobs:
           {
             echo "stdlib_flags=$stdlib_flags"
             echo "hardening_flags=$hardening_flags"
+            echo "strict_fp_flags=$strict_fp_flags"
             echo "asan_flags=$asan_flags"
             echo "ubsan_flags=$ubsan_flags"
             echo "tysan_flags=$tysan_flags"
             echo "msan_flags=$msan_flags"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Configure CMake (sanitized)
+      - name: Configure CMake (sanitized, strict FP)
         run: >-
           cmake -B build-sanitizers
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.strict_fp_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
 
       - name: Run tests (sanitized)
         run: |
           ASAN_OPTIONS="$ASAN_OPTIONS$ASAN_DEBUG_OPTIONS" cmake --build build-sanitizers --config Debug --target run-option-test --parallel
           ASAN_OPTIONS="$ASAN_OPTIONS" cmake --build build-sanitizers --config Release --target run-option-test --parallel
 
+      # Keep the default FP model for the exact assembly checks below.
       - name: Configure CMake (unsanitized)
         run: >-
           cmake -B build-unsanitized
@@ -143,7 +151,7 @@ jobs:
           cmake -B build-tysan
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.tysan_flags }}"
+          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.strict_fp_flags }} ${{ steps.flags.outputs.tysan_flags }}"
 
       - name: Run tests (TypeSanitizer)
         if: *if_tysan
@@ -157,7 +165,7 @@ jobs:
           cmake -B build-x32
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=-m32 ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=-m32 ${{ steps.flags.outputs.strict_fp_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
 
       - name: Run tests (x32, sanitized)
         if: *if_x64
@@ -175,7 +183,7 @@ jobs:
           cmake -B build-hwasan
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} -fsanitize=hwaddress ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.stdlib_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.strict_fp_flags }} -fsanitize=hwaddress ${{ steps.flags.outputs.ubsan_flags }}"
           "-DCMAKE_EXE_LINKER_FLAGS=--ld-path=/usr/bin/ld.lld-${{ matrix.llvm }}"
 
       - name: Run tests (Hardware-assisted AddressSanitizer)
@@ -224,7 +232,7 @@ jobs:
           cmake -B build-msan
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.msan_flags }} ${{ steps.flags.outputs.hardening_flags }} -nostdinc++ -isystem $GITHUB_WORKSPACE/msan-prefix/include/c++/v1"
+          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.msan_flags }} ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.strict_fp_flags }} -nostdinc++ -isystem $GITHUB_WORKSPACE/msan-prefix/include/c++/v1"
           "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -L$GITHUB_WORKSPACE/msan-prefix/lib -Wl,-rpath,$GITHUB_WORKSPACE/msan-prefix/lib -lc++abi"
 
       - name: Run tests (MemorySanitizer)
@@ -242,6 +250,8 @@ jobs:
     env:
       CXX: arm-linux-gnueabihf-g++
       CC: arm-linux-gnueabihf-gcc
+      # GCC 13+ also defaults to -fexcess-precision=standard in ISO C++ mode.
+      STRICT_FP_FLAGS: &gcc_strict_fp_flags '-fno-fast-math -frounding-math -fsignaling-nans -ffp-contract=off'
       # the workflow-wide ASAN_OPTIONS, adjusted for a 32-bit process under qemu-user:
       # leak detection doesn't work under qemu, and a 32-bit address space can't afford the 512MB quarantine
       ASAN_OPTIONS: 'abort_on_error=1:alloc_dealloc_mismatch=1:check_initialization_order=1:detect_odr_violation=2:intercept_tls_get_addr=1:quarantine_size_mb=64:malloc_context_size=30:max_free_fill_size=4096:max_malloc_fill_size=4096:strict_string_checks=1:strict_init_order=1:detect_leaks=0'
@@ -258,12 +268,12 @@ jobs:
             libc6:armhf libstdc++6:armhf libgcc-s1:armhf libasan8:armhf libubsan1:armhf \
             qemu-user-static binfmt-support
 
-      - name: Configure CMake (sanitized, arm32)
+      - name: Configure CMake (sanitized, strict FP, arm32)
         run: >-
           cmake -B build-sanitizers
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS -fsanitize=address,undefined,float-divide-by-zero,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls"
+          "-DCMAKE_CXX_FLAGS=$STRICT_FP_FLAGS -D_GLIBCXX_ASSERTIONS -fsanitize=address,undefined,float-divide-by-zero,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls"
 
       - name: Run tests (sanitized, arm32)
         run: |
@@ -277,6 +287,7 @@ jobs:
     env:
       CXX: g++-${{ matrix.gcc }}
       CC: gcc-${{ matrix.gcc }}
+      STRICT_FP_FLAGS: *gcc_strict_fp_flags
     strategy:
       fail-fast: false
       matrix:
@@ -318,19 +329,20 @@ jobs:
             echo "hwasan_flags=$hwasan_flags"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Configure CMake (sanitized)
+      - name: Configure CMake (sanitized, strict FP)
         # gcc doesn't support the clang-only sanitizers (implicit-conversion, nullability, pointer-compare, ...)
         run: >-
           cmake -B build-sanitizers
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=$STRICT_FP_FLAGS ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
 
       - name: Run tests (sanitized)
         run: |
           cmake --build build-sanitizers --config Debug --target run-option-test --parallel
           cmake --build build-sanitizers --config Release --target run-option-test --parallel
 
+      # Keep the default FP model for the exact assembly checks below.
       - name: Configure CMake (unsanitized)
         run: >-
           cmake -B build-unsanitized
@@ -351,7 +363,7 @@ jobs:
           cmake -B build-x32
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=-m32 ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=-m32 $STRICT_FP_FLAGS ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.asan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
 
       - name: Run tests (x32, sanitized)
         if: *if_x64
@@ -366,7 +378,7 @@ jobs:
           cmake -B build-hwasan
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
           -DCMAKE_CXX_EXTENSIONS=FALSE
-          "-DCMAKE_CXX_FLAGS=${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.hwasan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
+          "-DCMAKE_CXX_FLAGS=$STRICT_FP_FLAGS ${{ steps.flags.outputs.hardening_flags }} ${{ steps.flags.outputs.hwasan_flags }} ${{ steps.flags.outputs.ubsan_flags }}"
 
       - name: Run tests (HWAsan, Debug)
         if: "matrix.arch == 'arm64' && fromJSON(matrix.gcc) >= 13"
@@ -416,7 +428,9 @@ jobs:
             }
           }
 
-      - name: Configure CMake (unsanitized)
+      - name: Configure CMake (strict FP)
+        env:
+          CXXFLAGS: '/fp:strict'
         run: >-
           cmake -B build-unsanitized
           -DCMAKE_CXX_STANDARD_REQUIRED=TRUE
