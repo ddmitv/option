@@ -305,6 +305,24 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_IS_ARRAY(x) ::std::is_array_v<x>
 #endif
 
+#if OPTION_HAS_BUILTIN(__is_object)
+    #define OPTION_IS_OBJECT(x) __is_object(x)
+#else
+    #define OPTION_IS_OBJECT(x) ::std::is_object_v<x>
+#endif
+
+#if OPTION_HAS_BUILTIN(__is_class) || OPTION_MSVC
+    #define OPTION_IS_CLASS(x) __is_class(x)
+#else
+    #define OPTION_IS_CLASS(x) ::std::is_class_v<x>
+#endif
+
+#if OPTION_HAS_BUILTIN(__is_union) || OPTION_MSVC
+    #define OPTION_IS_UNION(x) __is_union(x)
+#else
+    #define OPTION_IS_UNION(x) ::std::is_union_v<x>
+#endif
+
 #if OPTION_HAS_BUILTIN(__is_destructible) || OPTION_MSVC
     #define OPTION_IS_DESTRUCTIBLE(x) __is_destructible(x)
 #else
