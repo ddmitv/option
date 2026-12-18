@@ -13,6 +13,10 @@
 #include <memory>
 #include <type_traits>
 
+#if OPTION_CXX_VER > 202002L && __has_include(<stdfloat>)
+#include <stdfloat>
+#endif
+
 namespace {
 
 enum class status { reserved_first, reserved_second, ready };
@@ -247,6 +251,115 @@ constexpr bool test_nan_traits() {
     return true;
 }
 
+template<typename T, typename Policy>
+void test_wide_round_trips() {
+    using Option = opt::option<T, Policy>;
+    using Traits = typename Option::traits_type;
+    static_assert(Traits::niche_count == 256);
+    static_assert(sizeof(Option) == sizeof(T));
+    static_assert(alignof(Option) == alignof(T));
+    static_assert(sizeof(opt::option<Option>) == sizeof(T));
+
+    T value = T{1};
+    check(Traits::get_niche(&value) >= Traits::niche_count);
+    check_niche_round_trips<Traits>(value);
+    Option x;
+    check(!x.has_value());
+    x.emplace(T{42});
+    check(x.has_value());
+    check(*x == T{42});
+    x.reset();
+    check(!x.has_value());
+}
+
+template<typename T>
+void test_wide_float() {
+    using Standard = opt::niche_traits<T, opt::standard>;
+    using Quiet = opt::niche_traits<T, opt::qnan>;
+    using Signaling = opt::niche_traits<T, opt::snan>;
+    using Limits = std::numeric_limits<T>;
+    using Selected = std::conditional_t<!Limits::is_specialized || Limits::has_signaling_NaN, Signaling, Quiet>;
+    test_wide_round_trips<T, opt::standard>();
+    test_wide_round_trips<T, opt::qnan>();
+    test_wide_round_trips<T, opt::snan>();
+    static_assert(sizeof(opt::option<T, opt::must_niche>) == sizeof(T));
+    static_assert(opt::option<T, opt::flag>::traits_type::niche_count == 0);
+
+    T value = T{0};
+    for (opt::niche_index i = 0; i < Standard::niche_count; ++i) {
+        Standard::set_niche(&value, i);
+        check(Standard::get_niche(&value) == i);
+        // A low payload bit is outside the prefix on either value layout.
+        auto* bytes = reinterpret_cast<unsigned char*>(&value);
+        constexpr std::size_t low_byte = std::endian::native == std::endian::little ? 1 : sizeof(T) - 2;
+        bytes[low_byte] ^= 1;
+        check(Standard::get_niche(&value) == i);
+        check(Selected::get_niche(&value) == i);
+        Quiet::set_niche(&value, i);
+        check(Quiet::get_niche(&value) == i);
+        check(Signaling::get_niche(&value) >= Signaling::niche_count);
+        bytes[low_byte] ^= 1;
+        check(Quiet::get_niche(&value) == i);
+        Signaling::set_niche(&value, i);
+        check(Signaling::get_niche(&value) == i);
+        check(Quiet::get_niche(&value) >= Quiet::niche_count);
+        bytes[low_byte] ^= 1;
+        check(Signaling::get_niche(&value) == i);
+    }
+
+    if constexpr (Limits::is_specialized) {
+        for (const T& other : {T{0}, -T{0}, Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN()}) {
+            check(Standard::get_niche(&other) >= Standard::niche_count);
+        }
+    }
+
+    using Inner = opt::option<T>;
+    opt::option<Inner> outer;
+    check(!outer.has_value());
+    outer.emplace(opt::none);
+    check(outer.has_value());
+    check(!outer->has_value());
+    auto copy = outer;
+    outer.reset();
+    outer.swap(copy);
+    check(!copy.has_value());
+    check(outer.has_value());
+    check(!outer->has_value());
+}
+
+template<typename T>
+void test_long_double() {
+    using Limits = std::numeric_limits<T>;
+    if constexpr (sizeof(T) == 8 && Limits::digits == 53 && Limits::is_iec559) {
+        test_floating_point_traits<T>();
+        test_nan_traits<T, opt::qnan, opt::snan>();
+        test_nan_traits<T, opt::snan, opt::qnan>();
+    } else if constexpr (opt::niche_traits<T, opt::standard>::niche_count != 0) {
+        test_wide_float<T>();
+    } else {
+        static_assert(opt::niche_traits<T, opt::standard>::niche_count == 0);
+    }
+}
+
+template<typename T, opt::niche_index Count>
+[[maybe_unused]] void test_fixed_float() {
+    using Standard = opt::niche_traits<T, opt::standard>;
+    using Quiet = opt::niche_traits<T, opt::qnan>;
+    using Signaling = opt::niche_traits<T, opt::snan>;
+    static_assert(Standard::niche_count == Count);
+    static_assert(Quiet::niche_count == Count);
+    static_assert(Signaling::niche_count == Count);
+    static_assert(sizeof(opt::option<T>) == sizeof(T));
+
+    T value{};
+    check(Standard::get_niche(&value) >= Count);
+    check_niche_round_trips<Standard>(value);
+    check_niche_round_trips<Quiet>(value);
+    check(Signaling::get_niche(&value) >= Count);
+    check_niche_round_trips<Signaling>(value);
+    check(Quiet::get_niche(&value) >= Count);
+}
+
 }
 
 void niche_traits_test_suite() {
@@ -277,4 +390,43 @@ void niche_traits_test_suite() {
     test_nan_traits<double, opt::snan, opt::qnan>();
     test_nan_traits<float, opt::qnan, opt::snan>();
     test_nan_traits<float, opt::snan, opt::qnan>();
+    test_long_double<long double>();
+#if defined(__FLT16_MANT_DIG__) && __FLT16_MANT_DIG__ == 11 && __FLT16_MAX_EXP__ == 16 && !(OPTION_GCC && OPTION_ARM64 && __GNUC__ < 13)
+    test_fixed_float<_Float16, 256>();
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT32_MANT_DIG__)
+    test_fixed_float<_Float32, 256>();
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT64_MANT_DIG__)
+    test_fixed_float<_Float64, 256>();
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT128_MANT_DIG__) && (!defined(__mips__) || defined(__mips_nan2008))
+    test_fixed_float<_Float128, 256>();
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__BFLT16_MANT_DIG__)
+    test_fixed_float<__bf16, 32>();
+#endif
+#if OPTION_CXX_VER > 202002L && __has_include(<stdfloat>)
+#ifdef __STDCPP_FLOAT16_T__
+    test_fixed_float<std::float16_t, 256>();
+#endif
+#ifdef __STDCPP_FLOAT32_T__
+    test_fixed_float<std::float32_t, 256>();
+#endif
+#ifdef __STDCPP_FLOAT64_T__
+    test_fixed_float<std::float64_t, 256>();
+#endif
+#if defined(__STDCPP_FLOAT128_T__) && (!defined(__mips__) || defined(__mips_nan2008))
+    test_fixed_float<std::float128_t, 256>();
+#endif
+#ifdef __STDCPP_BFLOAT16_T__
+    test_fixed_float<std::bfloat16_t, 32>();
+#endif
+#endif
+#if defined(__SIZEOF_FLOAT128__) && (!defined(__mips__) || defined(__mips_nan2008))
+    test_wide_float<__float128>();
+#endif
+#if OPTION_GCC && defined(__SIZEOF_FLOAT80__) && (OPTION_X64 || defined(__i386__))
+    test_wide_float<__float80>();
+#endif
 }

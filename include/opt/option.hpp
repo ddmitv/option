@@ -13,6 +13,7 @@
 #include <compare>
 #include <cstdint>
 #include <limits>
+#include <bit>
 
 #include <opt/details/preprocessor.hpp>
 #include <opt/details/asan.hpp>
@@ -970,29 +971,210 @@ namespace impl {
                 std::memcpy(value, &repr, sizeof(repr));
             }
         };
+
+        template<typename T, bool SignalingNaN>
+        struct float16 {
+        private:
+            // Negative binary16 NaNs with a nonzero fraction.
+            static constexpr std::uint16_t niche_start = SignalingNaN ? 0xfd00u : 0xff00u;
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            static niche_index get_niche(const T* value) noexcept {
+                std::uint16_t repr;
+                std::memcpy(&repr, value, sizeof(repr));
+                return static_cast<std::uint16_t>(repr - niche_start);
+            }
+
+            static void set_niche(T* value, niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const auto repr = static_cast<std::uint16_t>(niche_start + index);
+                std::memcpy(value, &repr, sizeof(repr));
+            }
+        };
+
+        template<typename T, bool SignalingNaN>
+        struct bfloat16 {
+        private:
+            // Negative bfloat16 NaNs. The fraction has six payload bits
+            // besides the quiet bit, so reserve 32 indices.
+            static constexpr std::uint16_t niche_start = SignalingNaN ? 0xffa0u : 0xffe0u;
+        public:
+            static constexpr niche_index niche_count = 32;
+
+            static niche_index get_niche(const T* value) noexcept {
+                std::uint16_t repr;
+                std::memcpy(&repr, value, sizeof(repr));
+                return static_cast<std::uint16_t>(repr - niche_start);
+            }
+
+            static void set_niche(T* value, niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const auto repr = static_cast<std::uint16_t>(niche_start + index);
+                std::memcpy(value, &repr, sizeof(repr));
+            }
+        };
+
+        // Match the top 32 value bits in each layout. The remaining payload
+        // bits are ignored, so checking engagement takes one comparison.
+        template<typename T, bool SignalingNaN>
+        struct float80 {
+        private:
+            // Little-endian x87: the top 16 bits of the significand are
+            // followed by the sign and exponent, before any ABI padding.
+            static constexpr std::uint32_t prefix_start = SignalingNaN ? 0xffff9e00u : 0xffffde00u;
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static niche_index get_niche(const T* value) noexcept {
+                std::uint32_t prefix;
+                // Bytes [6; 7] hold the high 16 bits of the significand, bytes [8; 9] hold the sign and exponent, padding starts at byte 10
+                std::memcpy(&prefix, reinterpret_cast<const unsigned char*>(value) + 6, sizeof(prefix));
+                return prefix - prefix_start;
+            }
+
+            static void set_niche(T* value, niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const std::uint64_t prefix = prefix_start + index;
+                const std::uint64_t repr[2]{(prefix & 0xffffu) << 48, prefix >> 16};
+                std::memcpy(value, repr, sizeof(T));
+            }
+        };
+
+        template<typename T, bool SignalingNaN>
+        struct float128 {
+        private:
+            // The prefix holds the sign (1 bit), exponent (15 bits), and high 16 bits of the fraction, including its quiet bit
+            // It is the last four bytes on little-endian targets and the first four on big-endian targets
+            // The low 96 fraction bits are ignored
+            static constexpr std::size_t high_word = std::endian::native == std::endian::little ? 1 : 0;
+            static constexpr std::size_t prefix_offset = std::endian::native == std::endian::little ? 12 : 0;
+            // Use negative NaNs with a nonzero payload even for niche index zero.
+            static constexpr std::uint32_t prefix_start = SignalingNaN ? 0xffff5e00u : 0xffffde00u;
+
+        public:
+            static constexpr niche_index niche_count = 256;
+
+            OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
+            static niche_index get_niche(const T* value) noexcept {
+                std::uint32_t prefix;
+                std::memcpy(&prefix, reinterpret_cast<const unsigned char*>(value) + prefix_offset, sizeof(prefix));
+                return prefix - prefix_start;
+            }
+
+            static void set_niche(T* value, niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                const std::uint64_t prefix = prefix_start + index;
+                std::uint64_t repr[2]{};
+                repr[high_word] = prefix << 32;
+                std::memcpy(value, repr, sizeof(T));
+            }
+        };
+    }
+
+    enum class fp_niche_type {
+        prefer_signaling_nan,
+        quiet_nan,
+        signaling_nan,
+    };
+
+    template<typename T, fp_niche_type NicheType>
+    constexpr auto determine_floating_point_strategy() noexcept {
+        using namespace policy_strategies;
+
+        // Exclude arrays and nonobjects before instantiating numeric_limits.
+        if constexpr (!OPTION_IS_CLASS(T) && !OPTION_IS_UNION(T) && !OPTION_IS_ARRAY(T) && OPTION_IS_OBJECT(T)) {
+            using limits = std::numeric_limits<T>;
+            constexpr bool signaling = NicheType == fp_niche_type::signaling_nan || (
+                NicheType == fp_niche_type::prefer_signaling_nan && (!limits::is_specialized || limits::has_signaling_NaN)
+            );
+            static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big, "Unsupported native endianness");
+
+            // Extended types can lack numeric_limits specializations in strict C++20.
+            // Older GCC on AArch64 defines the FLT16 macros for __fp16, but has no _Float16.
+#if defined(__FLT16_MANT_DIG__) && __FLT16_MANT_DIG__ == 11 && __FLT16_MAX_EXP__ == 16 && !(OPTION_GCC && OPTION_ARM64 && __GNUC__ < 13)
+            if constexpr (OPTION_IS_SAME(T, _Float16) && sizeof(_Float16) == 2) {
+                return float16<T, signaling>{};
+            } else
+#endif
+#if (OPTION_GCC && __GNUC__ >= 13 && defined(__BFLT16_MANT_DIG__)) || (OPTION_CLANG && __clang_major__ >= 17 && (OPTION_X64 || OPTION_ARM64 || (defined(__i386__) && defined(__SSE2__))))
+            if constexpr (OPTION_IS_SAME(T, __bf16) && sizeof(__bf16) == 2) {
+                return bfloat16<T, signaling>{};
+            } else
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT32_MANT_DIG__) && __FLT32_MANT_DIG__ == 24 && __FLT32_MAX_EXP__ == 128
+            if constexpr (OPTION_IS_SAME(T, _Float32) && sizeof(_Float32) == 4) {
+                return float32<T, signaling>{};
+            } else
+#endif
+#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT64_MANT_DIG__) && __FLT64_MANT_DIG__ == 53 && __FLT64_MAX_EXP__ == 1024
+            if constexpr (OPTION_IS_SAME(T, _Float64) && sizeof(_Float64) == 8) {
+                return float64<T, signaling>{};
+            } else
+#endif
+#if !defined(__mips__) || defined(__mips_nan2008)
+    #if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT128_MANT_DIG__) && __FLT128_MANT_DIG__ == 113 && __FLT128_MAX_EXP__ == 16384
+            if constexpr (OPTION_IS_SAME(T, _Float128) && sizeof(_Float128) == 16) {
+                return float128<T, signaling>{};
+            } else
+    #endif
+    #if defined(__SIZEOF_FLOAT128__)
+            if constexpr (OPTION_IS_SAME(T, __float128) && sizeof(__float128) == 16) {
+                return float128<T, signaling>{};
+            } else
+    #endif
+#endif
+#if OPTION_GCC && defined(__SIZEOF_FLOAT80__) && (OPTION_X64 || defined(__i386__))
+            if constexpr (OPTION_IS_SAME(T, __float80) && (sizeof(__float80) == 12 || sizeof(__float80) == 16)) {
+                return float80<T, signaling>{};
+            } else
+#endif
+            if constexpr (!(limits::is_iec559 && limits::radix == 2 && (limits::has_signaling_NaN || limits::has_quiet_NaN))) {
+                return no_niches{};
+            } else if constexpr (sizeof(T) == 2 && limits::digits == 11 && limits::max_exponent == 16) {
+                return float16<T, signaling>{};
+            } else if constexpr (sizeof(T) == 2 && limits::digits == 8 && limits::max_exponent == 128) {
+                return bfloat16<T, signaling>{};
+            } else if constexpr (sizeof(T) == 8 && limits::digits == 53 && limits::max_exponent == 1024) {
+                return float64<T, signaling>{};
+            } else if constexpr (sizeof(T) == 4 && limits::digits == 24 && limits::max_exponent == 128) {
+                return float32<T, signaling>{};
+#if OPTION_X64 || defined(__i386__) || defined(_M_IX86)
+            } else if constexpr (limits::max_exponent == 16384 && limits::digits == 64 && (sizeof(T) == 12 || sizeof(T) == 16)) {
+                return float80<T, signaling>{};
+#endif
+#if !defined(__mips__) || defined(__mips_nan2008)
+            // Legacy MIPS reverses the quiet bit.
+            } else if constexpr (limits::max_exponent == 16384 && limits::digits == 113 && sizeof(T) == 16) {
+                return float128<T, signaling>{};
+#endif
+            } else {
+                return no_niches{};
+            }
+        } else {
+            return no_niches{};
+        }
     }
 
     template<typename T>
-    constexpr auto detemine_niche_strategy() {
+    constexpr auto determine_niche_strategy() {
         using namespace policy_strategies;
 
 #if OPTION_SIZEOF_POINTER == 8 || OPTION_SIZEOF_POINTER == 4
         // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
-        if constexpr (std::is_pointer_v<T> && sizeof(T) == sizeof(void*)) {
-            return pointer<T>{};
-        } else
-#endif
-        if constexpr (std::is_floating_point_v<T>) {
-            using limits = std::numeric_limits<T>;
-            if constexpr (!(limits::is_iec559 && (limits::has_signaling_NaN || limits::has_quiet_NaN))) {
-                return no_niches{};
-            } else if constexpr (sizeof(T) == 8) {
-                return float64<T, limits::has_signaling_NaN>{};
-            } else if constexpr (sizeof(T) == 4) {
-                return float32<T, limits::has_signaling_NaN>{};
+        if constexpr (std::is_pointer_v<T>) {
+            if constexpr (sizeof(T) == sizeof(void*)) {
+                return pointer<T>{};
             } else {
                 return no_niches{};
             }
+        } else
+#endif
+        if constexpr (constexpr auto fp_strategy = determine_floating_point_strategy<T, fp_niche_type::prefer_signaling_nan>();
+            fp_strategy.niche_count != 0) {
+            // not returning just fp_strategy to avoid Clang's -Wnrvo warning
+            return decltype(fp_strategy){};
         } else if constexpr (opt::is_option_v<T>) {
             if constexpr (T::traits_type::niche_count >= 1) {
                 return inherited_niche<T>{};
@@ -1004,7 +1186,7 @@ namespace impl {
         }
     }
     template<>
-    constexpr auto detemine_niche_strategy<bool>() {
+    constexpr auto determine_niche_strategy<bool>() {
         return policy_strategies::boolean{};
     }
 }
@@ -1013,7 +1195,7 @@ namespace impl {
 // for any T it can be overridden by specializing niche_traits
 // to disable set static constexpr field niche_count to 0
 template<typename T>
-struct niche_traits<T, standard> : decltype(impl::detemine_niche_strategy<T>()) {};
+struct niche_traits<T, standard> : decltype(impl::determine_niche_strategy<T>()) {};
 
 template<typename T>
 struct niche_traits<T, flag> {
@@ -1023,7 +1205,7 @@ struct niche_traits<T, flag> {
 
 template<typename T>
 struct niche_traits<T, must_niche> : niche_traits<T, standard> {
-    // we inherit from niche_traits<T, standard> rather than decltype(impl::detemine_niche_strategy<T>())
+    // we inherit from niche_traits<T, standard> rather than decltype(impl::determine_niche_strategy<T>())
     // because this allows users to specialize niche_traits, so this preserves their custom niche implementation
 
     // enforce to not store a boolean flag and use a niche
@@ -1071,17 +1253,11 @@ struct niche_traits<T, max> : niche_traits<T, niche<(std::numeric_limits<T>::max
 template<typename T>
 struct niche_traits<T, min> : niche_traits<T, niche<(std::numeric_limits<T>::min)()>> {};
 
-template<typename T> requires (sizeof(T) == 8)
-struct niche_traits<T, qnan> : impl::policy_strategies::float64<T, /*SignalingNaN=*/false> {};
+template<typename T>
+struct niche_traits<T, qnan> : decltype(impl::determine_floating_point_strategy<T, impl::fp_niche_type::quiet_nan>()) {};
 
-template<typename T> requires (sizeof(T) == 8)
-struct niche_traits<T, snan> : impl::policy_strategies::float64<T, /*SignalingNaN=*/true> {};
-
-template<typename T> requires (sizeof(T) == 4)
-struct niche_traits<T, qnan> : impl::policy_strategies::float32<T, /*SignalingNaN=*/false> {};
-
-template<typename T> requires (sizeof(T) == 4)
-struct niche_traits<T, snan> : impl::policy_strategies::float32<T, /*SignalingNaN=*/true> {};
+template<typename T>
+struct niche_traits<T, snan> : decltype(impl::determine_floating_point_strategy<T, impl::fp_niche_type::signaling_nan>()) {};
 
 // https://eel.is/c++draft/optional
 

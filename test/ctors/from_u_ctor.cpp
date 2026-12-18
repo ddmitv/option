@@ -70,7 +70,7 @@ constexpr bool explicit_conversion(Input&& in, const Expect& v) {
 
 void test_implicit() {
     static_assert(implicit_conversion<long long>(42, 42));
-    static_assert(implicit_conversion<long double>(3.14, 3.14));
+    check(implicit_conversion<long double>(3.14, 3.14));
 
     {
         int x = 42;
