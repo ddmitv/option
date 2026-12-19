@@ -46,21 +46,27 @@ constexpr void check_niche_round_trips(T& value) {
     // Older TySan propagates the source tag through representation memcpy
     // (llvm/llvm-project#122934). Reset it after writing a niche.
     Traits::set_niche(&value, 0);
-    if (ReadsRepresentation && !std::is_constant_evaluated()) {
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+    if constexpr (ReadsRepresentation) {
+        if (!std::is_constant_evaluated()) {
+            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+        }
     }
     check(Traits::get_niche(&value) == 0);
     if constexpr (Traits::niche_count > 2) {
         Traits::set_niche(&value, Traits::niche_count / 2);
-        if (ReadsRepresentation && !std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+        if constexpr (ReadsRepresentation) {
+            if (!std::is_constant_evaluated()) {
+                OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+            }
         }
         check(Traits::get_niche(&value) == Traits::niche_count / 2);
     }
     if constexpr (Traits::niche_count > 1) {
         Traits::set_niche(&value, Traits::niche_count - 1);
-        if (ReadsRepresentation && !std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+        if constexpr (ReadsRepresentation) {
+            if (!std::is_constant_evaluated()) {
+                OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+            }
         }
         check(Traits::get_niche(&value) == Traits::niche_count - 1);
     }
