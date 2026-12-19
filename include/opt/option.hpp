@@ -443,6 +443,8 @@ namespace impl {
 #else
                     std::uintptr_t packed{};
                     std::memcpy(&packed, &this->value, sizeof(T));
+                    // Older TySan copies the payload's shadow type along with its bytes.
+                    OPTION_TYSAN_SET_TYPE_UNKNOWN(&packed, sizeof(packed));
                     packed |= std::uintptr_t{1} << (sizeof(T) * 8);
                     std::memcpy(static_cast<void*>(this), &packed, sizeof(*this));
                     // reset TySan's shadow type after packing the payload and engagement flag
@@ -650,7 +652,11 @@ namespace impl {
                 return OPTION_IS_WITHIN_LIFETIME(OPTION_ADDRESSOF(this->value));
             }
 #endif
-            // Policy::get_niche must be pure since has_value() marked pure
+            // Older TySan can mistake a representation read for an incompatible typed access.
+            if (!std::is_constant_evaluated()) {
+                OPTION_TYSAN_SET_TYPE_UNKNOWN(OPTION_ADDRESSOF(this->value), sizeof(T));
+            }
+            // NicheTraits::get_niche must be conceptually pure since has_value() is marked pure outside TySan.
             return NicheTraits::get_niche(OPTION_ADDRESSOF(this->value)) != 0;
         }
     };
@@ -828,8 +834,12 @@ namespace impl {
             }
             static constexpr void set_niche(T* const value, const niche_index index) noexcept {
                 OPTION_VERIFY(index < niche_count, "Niche index is out of range");
-                T::traits_type::set_niche(OPTION_ADDRESSOF(value->storage.value), index + 1);
-                OPTION_VERIFY(T::traits_type::get_niche(OPTION_ADDRESSOF(value->storage.value)) == index + 1, "Inconsistent inherited niche policy: set_niche/get_niche mismatch");
+                auto* const ptr = OPTION_ADDRESSOF(value->storage.value);
+                T::traits_type::set_niche(ptr, index + 1);
+                if (!std::is_constant_evaluated()) {
+                    OPTION_TYSAN_SET_TYPE_UNKNOWN(ptr, sizeof(*ptr));
+                }
+                OPTION_VERIFY(T::traits_type::get_niche(ptr) == index + 1, "Inconsistent inherited niche policy: set_niche/get_niche mismatch");
             }
         };
 

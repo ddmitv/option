@@ -3,7 +3,9 @@
 #include <cstddef> // size_t
 #include <opt/details/preprocessor.hpp>
 
-#if OPTION_HAS_FEATURE(type_sanitizer)
+// Before Clang 23, TySan propagated shadow types through memcpy, which could make later typed reads report false aliasing violations
+// see https://github.com/llvm/llvm-project/issues/122934 and https://github.com/llvm/llvm-project/pull/199958
+#if OPTION_HAS_FEATURE(type_sanitizer) && __clang_major__ < 23
     #if __has_include(<sanitizer/tysan_interface.h>)
         // see https://github.com/llvm/llvm-project/blob/54bfab88f86b57e63ada99cedf7ad7641fc71ee1/compiler-rt/include/sanitizer/tysan_interface.h
         #include <sanitizer/tysan_interface.h>

@@ -431,7 +431,8 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #endif
 #endif
 
-#if OPTION_HAS_CPP_ATTRIBUTE(gnu::pure)
+// Observers can reset shadow state under older TySan, so those calls must not be treated as pure.
+#if OPTION_HAS_CPP_ATTRIBUTE(gnu::pure) && !(OPTION_HAS_FEATURE(type_sanitizer) && __clang_major__ < 23)
     // https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html#index-pure
     #define OPTION_PURE [[gnu::pure]]
 #else
