@@ -12,3 +12,6 @@ fun:_ZNSt7variant*
 fun:_ZNSt8__detail9__variant*
 # std::__1::__variant_detail
 fun:_ZNSt3__116__variant_detail*
+[integer]
+# libstdc++ string_view::_S_compare subtracts unsigned lengths and converts the result to a signed difference.
+fun:_ZNSt17basic_string_view*10_S_compareE*

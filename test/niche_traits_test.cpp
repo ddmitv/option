@@ -379,7 +379,7 @@ void test_long_double() {
 }
 
 template<typename T, opt::niche_index Count>
-void test_fixed_float() {
+[[maybe_unused]] void test_fixed_float() {
     using Standard = opt::niche_traits<T, opt::standard>;
     using Quiet = opt::niche_traits<T, opt::qnan>;
     using Signaling = opt::niche_traits<T, opt::snan>;
