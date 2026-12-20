@@ -4,13 +4,19 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 
 #include <opt/option.hpp>
+#include <array>
+#include <bit>
 #include <utility>
 #include <variant>
 #include <string>
+#include <string_view>
 #include <vector>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 
+#include "fp_types.hpp"
 #include "tests.hpp"
 
 OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
@@ -27,6 +33,15 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
 
 namespace {
 
+enum class niche_state { reserved, first, second };
+
+}
+
+template<>
+struct opt::niche_traits<niche_state, opt::standard> : opt::niche_traits<niche_state, opt::niche<niche_state::reserved>> {};
+
+namespace {
+
 struct some_struct {
     constexpr some_struct(int a, float b, char c) : a{a}, b{b}, c{c} {}
 
@@ -37,24 +52,34 @@ struct some_struct {
     char c = 'b';
 };
 
+struct member_payload {
+    bool marker;
+    char value;
+
+    constexpr auto operator<=>(const member_payload&) const = default;
+};
+
 // std::variant produces false-positives on TypeSanitizer
-template<typename T> OPTION_NO_SANITIZE_TYPE
+template<typename T, typename Policy> OPTION_NO_SANITIZE_TYPE
 void test_address_sanitizer(const std::remove_cv_t<T>& first_value, const std::remove_cv_t<T>& second_value) {
+    using Option = opt::option<T, Policy>;
     {
-        std::variant<opt::option<T>, int> var{std::in_place_index<0>, first_value};
-        asan_check_unpoisoned(T, &var);
+        std::variant<Option, int> var{std::in_place_index<0>, first_value};
+        // std::variant can store its discriminator before the active alternative.
+        const auto* const payload = std::addressof(std::get<0>(var).get());
+        asan_check_unpoisoned(T, payload);
         check(std::get<0>(var).get() == first_value);
 
         std::get<0>(var).reset();
-        asan_check_poisoned(T, &var);
+        asan_check_poisoned(T, payload);
         check(!std::get<0>(var).has_value());
 
         var.template emplace<1>(563);
-        asan_check_unpoisoned(T, &var);
+        asan_check_unpoisoned(T, std::addressof(std::get<1>(var)));
         check(std::get<1>(var) == 563);
     }
     {
-        opt::option<T> o;
+        Option o;
         asan_check_poisoned(T, &o);
         check(!o.has_value());
 
@@ -63,7 +88,7 @@ void test_address_sanitizer(const std::remove_cv_t<T>& first_value, const std::r
         check(o.get() == second_value);
     }
     {
-        opt::option<T> o{second_value};
+        Option o{second_value};
         asan_check_unpoisoned(T, &o);
         check(o.get() == second_value);
 
@@ -72,78 +97,79 @@ void test_address_sanitizer(const std::remove_cv_t<T>& first_value, const std::r
         check(!o.has_value());
     }
     { // option(const option&)
-        opt::option<T> o1{first_value};
+        Option o1{first_value};
         asan_check_unpoisoned(T, &o1);
-        opt::option<T> o2{o1};
+        Option o2{o1};
         asan_check_unpoisoned(T, &o2);
 
-        opt::option<T> o3;
+        Option o3;
         asan_check_poisoned(T, &o3);
-        opt::option<T> o4{o3};
+        Option o4{o3};
         asan_check_poisoned(T, &o4);
     }
 }
 
-template<typename T>
+template<typename T, typename Policy = opt::standard>
 void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[maybe_unused]] const std::remove_cv_t<T>& second_value) {
+    using Option = opt::option<T, Policy>;
     { // constructors
         { // option()/option(none_t)
             {
-                opt::option<T> o;
+                Option o;
                 check(!o.has_value());
             }
             {
-                opt::option<T> o(opt::none);
+                Option o(opt::none);
                 check(!o.has_value());
             }
             {
-                opt::option<T> o = opt::none;
+                Option o = opt::none;
                 check(!o.has_value());
             }
         }
         { // option(U&&)
-            opt::option<T> o(first_value);
+            Option o(first_value);
             check(o.get() == first_value);
         }
         { // option(const option&)
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2{o1};
+                Option o2{o1};
                 check(o2.get() == first_value);
                 check(o1.get() == first_value);
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2{o1};
+                Option o2{o1};
                 check(!o2.has_value());
                 check(!o1.has_value());
             }
         }
         { // option(option&&)
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2{std::move(o1)};
+                Option o2{std::move(o1)};
                 check(o2.get() == first_value);
                 check(o1.has_value());
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2{std::move(o1)};
+                Option o2{std::move(o1)};
                 check(!o2.has_value());
                 check(!o1.has_value());
             }
         }
         { // option(in_place_t, Args&&...)
-            opt::option<T> o1{std::in_place, first_value};
+            Option o1{std::in_place, first_value};
             check(o1.get() == first_value);
         }
     }
     { // get()
-        opt::option<T> o{first_value};
+        Option o{first_value};
         check(o.get() == first_value);
         check(std::as_const(o).get() == first_value);
         check(std::move(o).get() == first_value);
@@ -155,7 +181,7 @@ void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[may
         static_assert(std::is_same_v<decltype(std::move(std::as_const(o)).get()), const T&&>);
     }
     { // operator->
-        opt::option<T> o{first_value};
+        Option o{first_value};
         check(o.operator->() == &o.get());
         check(std::as_const(o).operator->() == &std::as_const(o).get());
 
@@ -163,7 +189,7 @@ void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[may
         static_assert(std::is_same_v<decltype(std::as_const(o).operator->()), const T*>);
     }
     { // operator*
-        opt::option<T> o{first_value};
+        Option o{first_value};
         check(*o == first_value);
         check(*std::as_const(o) == first_value);
         check(*std::move(o) == first_value);
@@ -174,18 +200,19 @@ void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[may
         static_assert(std::is_same_v<decltype(*std::move(o)), T&&>);
         static_assert(std::is_same_v<decltype(*std::move(std::as_const(o))), const T&&>);
     }
-    { // operators
+    // Nested options have heterogeneous comparisons; function pointers have no portable ordering.
+    if constexpr (!opt::is_option_v<std::remove_cv_t<T>> && !std::is_function_v<std::remove_pointer_t<T>>) {
         // https://github.com/llvm/llvm-project/blob/0e802c072a9f7f7845d83e57fd1baea9f5b1cad3/libcxx/test/std/utilities/optional/optional.relops/equal.pass.cpp
-        opt::option<T> o1;
-        opt::option<T> o2 = first_value;
-        opt::option<T> o3 = second_value;
+        Option o1;
+        Option o2 = first_value;
+        Option o3 = second_value;
 
         { // operator==(const option<T1>&, const option<T2>&)
             check(o1 == o1);
             check(!(o1 == o2));
             check(!(o1 == o3));
             check(o2 == o2);
-            check(!(o2 == o3));
+            check((o2 == o3) == (first_value == second_value));
             check(o3 == o3);
         }
         { // operator!=(const option<T1>&, const option<T2>&)
@@ -193,7 +220,7 @@ void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[may
             check(o1 != o2);
             check(o1 != o3);
             check(!(o2 != o2));
-            check(o2 != o3);
+            check((o2 != o3) == (first_value != second_value));
             check(!(o3 != o3));
         }
         { // operator<(const option<T1>&, const option<T2>&)
@@ -370,20 +397,21 @@ void test_generic_const_opt_option(const std::remove_cv_t<T>& first_value, [[may
     }
 }
 
-template<typename T>
+template<typename T, typename Policy = opt::standard>
 void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::remove_cv_t<T>& second_value) {
+    using Option = opt::option<T, Policy>;
     { // operator=
         { // operator=(none_t)
             {
-                opt::option<T> o{first_value};
+                Option o{first_value};
                 check(o.has_value());
                 o = opt::none;
                 check(!o.has_value());
 
-                static_assert(std::is_same_v<decltype(o = opt::none), opt::option<T>&>);
+                static_assert(std::is_same_v<decltype(o = opt::none), Option&>);
             }
             {
-                opt::option<T> o;
+                Option o;
                 check(!o.has_value());
                 o = opt::none;
                 check(!o.has_value());
@@ -391,17 +419,17 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
         }
         { // operator=(U&& value)
             {
-                opt::option<T> o{first_value};
+                Option o{first_value};
                 check(o.get() == first_value);
                 o = second_value;
                 check(o.get() == second_value);
                 o = first_value;
                 check(o.get() == first_value);
 
-                static_assert(std::is_same_v<decltype(o = first_value), opt::option<T>&>);
+                static_assert(std::is_same_v<decltype(o = first_value), Option&>);
             }
             {
-                opt::option<T> o;
+                Option o;
                 check(!o.has_value());
                 o = second_value;
                 check(o.get() == second_value);
@@ -409,21 +437,21 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
         }
         { // operator=(const option&)
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2{second_value};
+                Option o2{second_value};
                 check(o2.get() == second_value);
 
                 o1 = o2;
                 check(o1.get() == second_value);
                 check(o2.get() == second_value);
 
-                static_assert(std::is_same_v<decltype(o1 = o2), opt::option<T>&>);
+                static_assert(std::is_same_v<decltype(o1 = o2), Option&>);
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2{second_value};
+                Option o2{second_value};
                 check(o2.get() == second_value);
 
                 o1 = o2;
@@ -431,9 +459,9 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(o2.get() == second_value);
             }
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2;
+                Option o2;
                 check(!o2.has_value());
 
                 o1 = o2;
@@ -441,9 +469,9 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(!o2.has_value());
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2;
+                Option o2;
                 check(!o2.has_value());
 
                 o1 = o2;
@@ -451,7 +479,7 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(!o2.has_value());
             }
             { // self-assignment
-                opt::option<T> o;
+                Option o;
                 check(!o.has_value());
 
                 o = o;
@@ -466,21 +494,21 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
         }
         { // operator=(option&&)
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2{second_value};
+                Option o2{second_value};
                 check(o2.get() == second_value);
 
                 o1 = std::move(o2);
                 check(o1.get() == second_value);
                 check(o2.has_value());
 
-                static_assert(std::is_same_v<decltype(o1 = std::move(o2)), opt::option<T>&>);
+                static_assert(std::is_same_v<decltype(o1 = std::move(o2)), Option&>);
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2{second_value};
+                Option o2{second_value};
                 check(o2.get() == second_value);
 
                 o1 = std::move(o2);
@@ -488,9 +516,9 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(o2.has_value());
             }
             {
-                opt::option<T> o1{first_value};
+                Option o1{first_value};
                 check(o1.get() == first_value);
-                opt::option<T> o2;
+                Option o2;
                 check(!o2.has_value());
 
                 o1 = std::move(o2);
@@ -498,9 +526,9 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(!o2.has_value());
             }
             {
-                opt::option<T> o1;
+                Option o1;
                 check(!o1.has_value());
-                opt::option<T> o2;
+                Option o2;
                 check(!o2.has_value());
 
                 o1 = std::move(o2);
@@ -508,7 +536,7 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
                 check(!o2.has_value());
             }
             { // self-assignment
-                opt::option<T> o;
+                Option o;
                 check(!o.has_value());
 
                 o = std::move(o);
@@ -523,14 +551,14 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
     }
     { // .reset()
         {
-            opt::option<T> o{first_value};
+            Option o{first_value};
             check(o.has_value());
             check(o.get() == first_value);
             o.reset();
             check(!o.has_value());
         }
         {
-            opt::option<T> o;
+            Option o;
             check(!o.has_value());
             o.reset();
             check(!o.has_value());
@@ -538,7 +566,7 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
     }
     { // emplace(Args&&... args)
         {
-            opt::option<T> o{first_value};
+            Option o{first_value};
             check(o.has_value());
 
             [[maybe_unused]] auto&& r = o.emplace(second_value);
@@ -555,7 +583,7 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             static_assert(std::is_same_v<decltype(o.emplace(first_value)), T&>);
         }
         {
-            opt::option<T> o;
+            Option o;
             check(!o.has_value());
 
             [[maybe_unused]] auto&& _1 = o.emplace(first_value);
@@ -572,7 +600,7 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             check(&a == &o.get());
         }
         {
-            opt::option<T> o;
+            Option o;
             check(!o.has_value());
 
             [[maybe_unused]] auto&& _1 = o.emplace(second_value);
@@ -586,8 +614,8 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
     }
     { // swap(option&)
         {
-            opt::option<T> o1{first_value};
-            opt::option<T> o2{second_value};
+            Option o1{first_value};
+            Option o2{second_value};
             check(o1.has_value());
             check(o2.has_value());
 
@@ -596,8 +624,8 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             check(o2.get() == first_value);
         }
         {
-            opt::option<T> o1;
-            opt::option<T> o2{first_value};
+            Option o1;
+            Option o2{first_value};
             check(!o1.has_value());
             check(o2.has_value());
 
@@ -606,8 +634,8 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             check(!o2.has_value());
         }
         {
-            opt::option<T> o1{first_value};
-            opt::option<T> o2;
+            Option o1{first_value};
+            Option o2;
             check(o1.has_value());
             check(!o2.has_value());
 
@@ -616,8 +644,8 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             check(o2.get() == first_value);
         }
         {
-            opt::option<T> o1;
-            opt::option<T> o2;
+            Option o1;
+            Option o2;
             check(!o1.has_value());
             check(!o2.has_value());
 
@@ -626,14 +654,14 @@ void test_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::
             check(!o2.has_value());
         }
     }
-    test_address_sanitizer<T>(first_value, second_value);
+    test_address_sanitizer<T, Policy>(first_value, second_value);
 }
 
-template<typename T>
-void test_const_and_non_const_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::remove_cv_t<T>& second_value) {
-    test_generic_opt_option<T>(first_value, second_value);
-    test_generic_const_opt_option<T>(first_value, second_value);
-    test_generic_const_opt_option<const T>(first_value, second_value);
+template<typename T, typename Policy = opt::standard>
+void test_constness_generic_opt_option(const std::remove_cv_t<T>& first_value, const std::remove_cv_t<T>& second_value) {
+    test_generic_opt_option<T, Policy>(first_value, second_value);
+    test_generic_const_opt_option<T, Policy>(first_value, second_value);
+    test_generic_const_opt_option<const T, Policy>(first_value, second_value);
 }
 
 template<typename T>
@@ -980,6 +1008,28 @@ void test_unique_ptr_opt_option() {
         }
     }
 }
+
+template<typename BFloat16>
+[[maybe_unused]] void test_bfloat16() {
+    using Bits = std::uint16_t;
+    constexpr Bits first = 0x3f80; // 1
+    constexpr Bits second = 0xc000; // -2
+    opt::option<BFloat16> empty;
+    check(!empty.has_value());
+    empty.emplace(std::bit_cast<BFloat16>(first));
+    check(std::bit_cast<Bits>(empty.get()) == first);
+    opt::option<BFloat16> copy(empty);
+    check(copy.has_value());
+    check(std::bit_cast<Bits>(copy.get()) == first);
+    empty = std::bit_cast<BFloat16>(second);
+    check(std::bit_cast<Bits>(empty.get()) == second);
+    empty.swap(copy);
+    check(empty.has_value() && std::bit_cast<Bits>(empty.get()) == first);
+    check(copy.has_value() && std::bit_cast<Bits>(copy.get()) == second);
+    empty.reset();
+    check(!empty.has_value());
+}
+
 }
 
 void main_test_suite() {
@@ -987,10 +1037,58 @@ void main_test_suite() {
     test_cv_generic_opt_option<bool>(true, false);
     test_cv_generic_opt_option<float>(1.f, 2.f);
     test_cv_generic_opt_option<double>(2., 3.);
-    test_const_and_non_const_generic_opt_option<some_struct>(some_struct{1, 2.f, 'a'}, some_struct{2, 3.f, 'b'});
-    test_const_and_non_const_generic_opt_option<std::string>("abcdefg", "supersupermegalongstringthatwillnotbesso");
-    test_const_and_non_const_generic_opt_option<std::vector<int>>(std::vector{1, 2, 3, 4, 5}, std::vector{6, 7, 8, 9});
-    test_const_and_non_const_generic_opt_option<std::vector<std::string>>(std::vector<std::string>{"hello", "world"}, std::vector<std::string>{"the string"});
+    test_constness_generic_opt_option<long double>(1.L, -2.L);
+    test_constness_generic_opt_option<std::uint8_t>(0, 255);
+    test_constness_generic_opt_option<std::int64_t>(-1, 2);
+    test_constness_generic_opt_option<std::byte>(std::byte{0}, std::byte{255});
+    test_constness_generic_opt_option<some_struct>(some_struct{1, 2.f, 'a'}, some_struct{2, 3.f, 'b'});
+    test_constness_generic_opt_option<member_payload>({false, 'r'}, {true, 't'});
+    test_constness_generic_opt_option<std::array<bool, 0>>({}, {});
+    test_constness_generic_opt_option<std::array<int, 2>>({{1, 2}}, {{3, 4}});
+    test_constness_generic_opt_option<std::pair<int, bool>>({1, false}, {2, true});
+    test_constness_generic_opt_option<std::variant<int, std::string>>(42, std::string{"hello"});
+    test_constness_generic_opt_option<std::shared_ptr<int>>(nullptr, std::make_shared<int>(42));
+    test_constness_generic_opt_option<std::string_view>("", "borrowed");
+    test_constness_generic_opt_option<std::string>("abcdefg", "supersupermegalongstringthatwillnotbesso");
+    test_constness_generic_opt_option<std::vector<int>>(std::vector{1, 2, 3, 4, 5}, std::vector{6, 7, 8, 9});
+    test_constness_generic_opt_option<std::vector<std::string>>(std::vector<std::string>{"hello", "world"}, std::vector<std::string>{"the string"});
+
+    for_each_fp_type([]<typename T, fp_kind Kind> {
+        if constexpr (Kind == fp_kind::bfloat16) {
+            test_bfloat16<T>();
+        }
+        // Clang's strict FP backend can fail when comparing bfloat16 directly
+#if !OPTION_CLANG
+        test_constness_generic_opt_option<T>(T{1}, T{-2});
+#endif
+    });
+
+    // both pointers refer into the same array so their ordering is defined
+    int values[] = {1, 2};
+    test_constness_generic_opt_option<int*>(&values[0], &values[1]);
+    test_constness_generic_opt_option<const int*>(&values[0], &values[1]);
+    test_constness_generic_opt_option<int(*)()>(+[] { return 1; }, nullptr);
+
+    test_constness_generic_opt_option<std::array<bool, 2>>({{true, false}}, {{false, true}});
+    test_constness_generic_opt_option<std::array<float, 2>>({{1.f, 2.f}}, {{3.f, 4.f}});
+    test_constness_generic_opt_option<niche_state>(niche_state::first, niche_state::second);
+    test_constness_generic_opt_option<std::array<niche_state, 2>>({{niche_state::first, niche_state::reserved}}, {{niche_state::second, niche_state::first}});
+
+    test_constness_generic_opt_option<opt::option<bool>>(opt::none, true);
+    test_constness_generic_opt_option<opt::option<int>>(opt::none, 42);
+    test_constness_generic_opt_option<opt::option<int, opt::niche<-1>>>(opt::none, 42);
+
+    test_constness_generic_opt_option<bool, opt::must_niche>(true, false);
+    test_constness_generic_opt_option<bool, opt::flag>(true, false);
+    test_constness_generic_opt_option<int, opt::niche<-1>>(0, 1);
+    test_constness_generic_opt_option<int, opt::min>((std::numeric_limits<int>::max)(), 0);
+    test_constness_generic_opt_option<int, opt::max>((std::numeric_limits<int>::min)(), 0);
+    test_constness_generic_opt_option<float, opt::qnan>(1.f, -2.f);
+    test_constness_generic_opt_option<double, opt::snan>(1., -2.);
+    test_constness_generic_opt_option<member_payload, opt::member<&member_payload::marker>>({false, 'a'}, {true, 'b'});
+    test_constness_generic_opt_option<some_struct, opt::member<&some_struct::a>>({10, 20.f, 'x'}, {20, 30.f, 'y'});
+    test_constness_generic_opt_option<some_struct, opt::member<&some_struct::b>>({11, 21.f, 'a'}, {21, 31.f, 'i'});
+    test_constness_generic_opt_option<some_struct, opt::member<&some_struct::c>>({12, 22.f, 't'}, {22, 32.f, 'q'});
 
     test_special_opt_option();
     test_unique_ptr_opt_option();

@@ -14,9 +14,7 @@
 #include <memory>
 #include <type_traits>
 
-#if OPTION_CXX_VER > 202002L && __has_include(<stdfloat>)
-#include <stdfloat>
-#endif
+#include "fp_types.hpp"
 
 namespace {
 
@@ -381,7 +379,7 @@ void test_long_double() {
 }
 
 template<typename T, opt::niche_index Count>
-[[maybe_unused]] void test_fixed_float() {
+void test_fixed_float() {
     using Standard = opt::niche_traits<T, opt::standard>;
     using Quiet = opt::niche_traits<T, opt::qnan>;
     using Signaling = opt::niche_traits<T, opt::snan>;
@@ -428,42 +426,11 @@ void niche_traits_test_suite() {
     test_binary_float_traits<double>();
     test_binary_float_traits<float>();
     test_long_double<long double>();
-#if defined(__FLT16_MANT_DIG__) && __FLT16_MANT_DIG__ == 11 && __FLT16_MAX_EXP__ == 16 && !(OPTION_GCC && OPTION_ARM64 && __GNUC__ < 13)
-    test_fixed_float<_Float16, 256>();
-#endif
-#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT32_MANT_DIG__)
-    test_fixed_float<_Float32, 256>();
-#endif
-#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT64_MANT_DIG__)
-    test_fixed_float<_Float64, 256>();
-#endif
-#if OPTION_GCC && __GNUC__ >= 13 && defined(__FLT128_MANT_DIG__) && (!defined(__mips__) || defined(__mips_nan2008))
-    test_fixed_float<_Float128, 256>();
-#endif
-#if OPTION_GCC && __GNUC__ >= 13 && defined(__BFLT16_MANT_DIG__)
-    test_fixed_float<__bf16, 32>();
-#endif
-#if OPTION_CXX_VER > 202002L && __has_include(<stdfloat>)
-#ifdef __STDCPP_FLOAT16_T__
-    test_fixed_float<std::float16_t, 256>();
-#endif
-#ifdef __STDCPP_FLOAT32_T__
-    test_fixed_float<std::float32_t, 256>();
-#endif
-#ifdef __STDCPP_FLOAT64_T__
-    test_fixed_float<std::float64_t, 256>();
-#endif
-#if defined(__STDCPP_FLOAT128_T__) && (!defined(__mips__) || defined(__mips_nan2008))
-    test_fixed_float<std::float128_t, 256>();
-#endif
-#ifdef __STDCPP_BFLOAT16_T__
-    test_fixed_float<std::bfloat16_t, 32>();
-#endif
-#endif
-#if defined(__SIZEOF_FLOAT128__) && (!defined(__mips__) || defined(__mips_nan2008))
-    test_wide_float<__float128>();
-#endif
-#if OPTION_GCC && defined(__SIZEOF_FLOAT80__) && (OPTION_X64 || defined(__i386__))
-    test_wide_float<__float80>();
-#endif
+    for_each_fp_type([]<typename T, fp_kind Kind> {
+        if constexpr (Kind == fp_kind::float128) {
+            test_wide_float<T>();
+        } else {
+            test_fixed_float<T, Kind == fp_kind::bfloat16 ? 32 : 256>();
+        }
+    });
 }

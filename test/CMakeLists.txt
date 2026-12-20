@@ -10,6 +10,7 @@ add_executable(option-test
     "option_lifetime_test.cpp"
     "option_niche_test.cpp"
     "niche_traits_test.cpp"
+    "fp_types.hpp"
     "operators_test.cpp"
 
     "comp_ops/none.cpp"
