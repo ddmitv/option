@@ -6,6 +6,7 @@
 #include <opt/option.hpp>
 #include <tests.hpp>
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -22,28 +23,23 @@ struct opt::niche_traits<state, opt::standard> : opt::niche_traits<state, opt::n
 
 namespace {
 
+template<typename Option>
+constexpr void check_compact_storage() {
+    using T = typename Option::value_type;
+    static_assert(sizeof(Option) == sizeof(T));
+    static_assert(alignof(Option) == alignof(T));
+}
+
 constexpr bool test_niche_value() {
     using O = opt::option<int, opt::niche<-1>>;
-    static_assert(sizeof(O) == sizeof(int));
-    static_assert(alignof(O) == alignof(int));
+    check_compact_storage<O>();
+    check_compact_storage<opt::option<const int, opt::niche<-1>>>();
     static_assert(std::is_trivially_copyable_v<O>);
-    static_assert(sizeof(opt::option<const int, opt::niche<-1>>) == sizeof(int));
 
     O empty;
     O opt(opt::none);
     check(!empty.has_value());
     check(!opt.has_value());
-
-    const opt::option<short> other(short{3});
-    O converted(other);
-    check(converted.has_value());
-    check(*converted == 3);
-    const opt::option<short> other_empty;
-    O converted_empty(other_empty);
-    check(!converted_empty.has_value());
-    O converted_move(opt::option<short>(short{4}));
-    check(converted_move.has_value());
-    check(*converted_move == 4);
 
     opt.emplace(5);
     O copy(opt);
@@ -70,8 +66,7 @@ constexpr bool test_niche_value() {
 template<typename Policy>
 constexpr bool test_limit_niche(int value) {
     using O = opt::option<int, Policy>;
-    static_assert(sizeof(O) == sizeof(int));
-    static_assert(alignof(O) == alignof(int));
+    check_compact_storage<O>();
 
     O opt;
     check(!opt.has_value());
@@ -89,8 +84,8 @@ constexpr bool test_custom_niche() {
     using Flag = opt::option<state, opt::flag>;
     static_assert(std::is_same_v<O::policy_type, opt::standard>);
     static_assert(std::is_same_v<O::traits_type, opt::niche_traits<state, opt::standard>>);
-    static_assert(sizeof(O) == sizeof(state));
-    static_assert(sizeof(MustNiche) == sizeof(state));
+    check_compact_storage<O>();
+    check_compact_storage<MustNiche>();
     static_assert(sizeof(Flag) > sizeof(state));
 
     O opt;
@@ -113,26 +108,36 @@ constexpr bool test_custom_niche() {
     return true;
 }
 
-constexpr bool test_converting_assignment() {
+constexpr bool test_converting_options() {
     using O = opt::option<int, opt::niche<-1>>;
-    const opt::option<short> engaged(short{3});
-    const opt::option<short> empty;
-    O opt;
+    using Source = opt::option<short>;
+    const Source engaged(short{3});
+    const Source empty;
 
+    O converted(engaged);
+    check(converted.has_value());
+    check(*converted == 3);
+    O converted_empty(empty);
+    check(!converted_empty.has_value());
+    O converted_move(Source(short{4}));
+    check(converted_move.has_value());
+    check(*converted_move == 4);
+
+    O opt;
     opt = empty;
     check(!opt.has_value());
     opt = engaged;
     check(opt.has_value());
     check(*opt == 3);
-    opt = opt::option<short>(short{4});
+    opt = Source(short{4});
     check(opt.has_value());
     check(*opt == 4);
     opt = empty;
     check(!opt.has_value());
-    opt = opt::option<short>(short{5});
+    opt = Source(short{5});
     check(opt.has_value());
     check(*opt == 5);
-    opt = opt::option<short>(opt::none);
+    opt = Source(opt::none);
     check(!opt.has_value());
     return true;
 }
@@ -169,16 +174,16 @@ struct tracked {
     }
 };
 
+using TrackedOption = opt::option<tracked, opt::member<&tracked::marker>>;
+
 void test_member_niche() {
-    using O = opt::option<tracked, opt::member<&tracked::marker>>;
-    static_assert(sizeof(O) == sizeof(tracked));
-    static_assert(alignof(O) == alignof(tracked));
+    check_compact_storage<TrackedOption>();
 
     tracked::destroyed = 0;
     {
-        O empty;
-        O copy(empty);
-        O moved(std::move(empty));
+        TrackedOption empty;
+        TrackedOption copy(empty);
+        TrackedOption moved(std::move(empty));
         check(!copy.has_value());
         check(!moved.has_value());
         moved.reset();
@@ -188,8 +193,8 @@ void test_member_niche() {
         copy = empty;
         check(copy.has_value());
         check(copy->value == 5);
-        O engaged_copy(copy);
-        O engaged_move(std::move(engaged_copy));
+        TrackedOption engaged_copy(copy);
+        TrackedOption engaged_move(std::move(engaged_copy));
         check(engaged_move.has_value());
         check(engaged_move->value == 5);
         check(engaged_copy.has_value() && engaged_copy->value == 0);
@@ -235,11 +240,9 @@ void test_member_niche() {
 
 #if OPTION_HAS_EXCEPTIONS && !GCC_HWASAN_UNWINDER_BROKEN
 void test_throwing_emplace() {
-    using O = opt::option<tracked, opt::member<&tracked::marker>>;
-
     tracked::destroyed = 0;
     {
-        O opt(std::in_place, 5);
+        TrackedOption opt(std::in_place, 5);
         check_throw_value(opt.emplace(tracked::fail{}), int, 6);
         check(!opt.has_value());
         check(tracked::destroyed == 1);
@@ -253,11 +256,11 @@ void test_throwing_emplace() {
 #endif
 
 template<typename Inner>
-void test_nested_niches() {
+void test_nested_niches(const typename Inner::value_type& value) {
     using Middle = opt::option<Inner>;
     using Outer = opt::option<Middle>;
-    static_assert(sizeof(Middle) == sizeof(Inner));
-    static_assert(sizeof(Outer) == sizeof(Inner));
+    check_compact_storage<Middle>();
+    check_compact_storage<Outer>();
 
     Outer opt;
     check(!opt.has_value());
@@ -272,16 +275,68 @@ void test_nested_niches() {
     check(middle.has_value());
     check(!middle->has_value());
 
-    opt.emplace(std::in_place, std::in_place, typename Inner::value_type{5});
+    opt.emplace(std::in_place, std::in_place, value);
     check(opt.has_value());
     auto& engaged_middle = *opt;
     check(engaged_middle.has_value());
     auto& inner = *engaged_middle;
     check(inner.has_value());
-    check(*inner == 5);
+    check(*inner == value);
 
     opt.reset();
     check(!opt.has_value());
+}
+
+void test_array_niche() {
+    using Array = std::array<state, 3>;
+    using Standard = opt::option<Array>;
+    using Required = opt::option<Array, opt::must_niche>;
+    using Flag = opt::option<Array, opt::flag>;
+    check_compact_storage<Standard>();
+    check_compact_storage<Required>();
+    static_assert(sizeof(Flag) > sizeof(Array));
+
+    // The reserved value can occur in an engaged array outside the first element.
+    const Array value{{state::ready, state::empty, state::ready}};
+    Standard option;
+    check(!option.has_value());
+    option.emplace(value);
+    check(option.has_value());
+    check(*option == value);
+    option.reset();
+    check(!option.has_value());
+
+    Required required(value);
+    check(required.has_value());
+    check(*required == value);
+    required = opt::none;
+    check(!required.has_value());
+
+    const Array first_reserved{{state::empty, state::ready, state::ready}};
+    Flag flagged(first_reserved);
+    check(flagged.has_value());
+    check(*flagged == first_reserved);
+
+    using BoolArray = std::array<bool, 2>;
+    using BoolOption = opt::option<BoolArray>;
+    check_compact_storage<BoolOption>();
+    test_nested_niches<BoolOption>(BoolArray{{false, true}});
+}
+
+template<typename Array>
+constexpr bool test_array_flag_fallback(const Array& value) {
+    using O = opt::option<Array>;
+    static_assert(O::traits_type::niche_count == 0);
+    static_assert(sizeof(O) > sizeof(Array));
+
+    O option;
+    check(!option.has_value());
+    option.emplace(value);
+    check(option.has_value());
+    check(*option == value);
+    option.reset();
+    check(!option.has_value());
+    return true;
 }
 
 void test_exhausted_niche() {
@@ -382,24 +437,33 @@ constexpr bool test_cv_conversion() {
     return true;
 }
 
-template<typename T>
-void test_floating_point_niche() {
-    using Limits = std::numeric_limits<T>;
-    using O = opt::option<T>;
-    static_assert(sizeof(O) == sizeof(T));
-    static_assert(alignof(O) == alignof(T));
+template<typename T, typename Policy>
+void check_floating_point_storage() {
+    using O = opt::option<T, Policy>;
+    check_compact_storage<O>();
 
 #if OPTION_MSVC && !OPTION_CLANG
     // MSVC can only write the binary32 signaling sentinel at runtime.
-    if constexpr (sizeof(T) != 4 || !Limits::has_signaling_NaN)
+    constexpr bool uses_signaling_niche = std::is_same_v<Policy, opt::snan> ||
+        (std::is_same_v<Policy, opt::standard> && std::numeric_limits<T>::has_signaling_NaN);
+    if constexpr (sizeof(T) != 4 || !uses_signaling_niche)
 #endif
     {
         constexpr O empty;
         static_assert(!empty.has_value());
-        static_assert(test_cv_conversion<T>());
+        if constexpr (std::is_same_v<Policy, opt::standard>) {
+            static_assert(test_cv_conversion<T>());
+        }
     }
     constexpr O engaged(T{5});
     static_assert(engaged.has_value());
+}
+
+template<typename T>
+void test_floating_point_niche() {
+    using Limits = std::numeric_limits<T>;
+    using O = opt::option<T>;
+    check_floating_point_storage<T, opt::standard>();
     test_cv_conversion<T>();
 
     O opt(opt::none);
@@ -415,25 +479,14 @@ void test_floating_point_niche() {
     opt.reset();
     check(!opt.has_value());
 
-    test_nested_niches<O>();
+    test_nested_niches<O>(T{5});
 }
 
 template<typename T, typename Policy>
 void test_nan_niche() {
     using Limits = std::numeric_limits<T>;
     using O = opt::option<T, Policy>;
-    static_assert(sizeof(O) == sizeof(T));
-    static_assert(alignof(O) == alignof(T));
-
-#if OPTION_MSVC && !OPTION_CLANG
-    if constexpr (sizeof(T) != 4 || !std::is_same_v<Policy, opt::snan>)
-#endif
-    {
-        constexpr O empty;
-        static_assert(!empty.has_value());
-    }
-    constexpr O engaged(T{5});
-    static_assert(engaged.has_value());
+    check_floating_point_storage<T, Policy>();
 
     O o;
     check(!o.has_value());
@@ -448,34 +501,44 @@ void test_nan_niche() {
     o.reset();
     check(!o.has_value());
 
-    test_nested_niches<O>();
+    test_nested_niches<O>(T{5});
+}
+
+template<typename T>
+void test_floating_point_niches() {
+    test_floating_point_niche<T>();
+    test_nan_niche<T, opt::qnan>();
+    test_nan_niche<T, opt::snan>();
 }
 
 }
 
 void niche_test_suite() {
     using Limits = std::numeric_limits<int>;
+    constexpr std::array<state, 0> empty_array{};
+    constexpr std::array<int, 2> int_array{{0, 5}};
     static_assert(test_niche_value());
     static_assert(test_limit_niche<opt::max>((Limits::min)()));
     static_assert(test_limit_niche<opt::min>((Limits::max)()));
     static_assert(test_custom_niche());
-    static_assert(test_converting_assignment());
+    static_assert(test_converting_options());
+    static_assert(test_array_flag_fallback(empty_array));
+    static_assert(test_array_flag_fallback(int_array));
     test_niche_value();
     test_limit_niche<opt::max>((Limits::min)());
     test_limit_niche<opt::min>((Limits::max)());
     test_custom_niche();
-    test_converting_assignment();
+    test_converting_options();
     test_member_niche();
 #if OPTION_HAS_EXCEPTIONS && !GCC_HWASAN_UNWINDER_BROKEN
     test_throwing_emplace();
 #endif
-    test_nested_niches<opt::option<int>>();
+    test_nested_niches<opt::option<int>>(5);
     test_exhausted_niche();
+    test_array_niche();
+    test_array_flag_fallback(empty_array);
+    test_array_flag_fallback(int_array);
     test_pointer_niche();
-    test_floating_point_niche<double>();
-    test_floating_point_niche<float>();
-    test_nan_niche<double, opt::qnan>();
-    test_nan_niche<double, opt::snan>();
-    test_nan_niche<float, opt::qnan>();
-    test_nan_niche<float, opt::snan>();
+    test_floating_point_niches<double>();
+    test_floating_point_niches<float>();
 }

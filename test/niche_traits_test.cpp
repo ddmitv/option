@@ -6,6 +6,7 @@
 #include <opt/option.hpp>
 #include <tests.hpp>
 
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -38,37 +39,35 @@ struct opt::niche_traits<status, opt::standard> {
 
 namespace {
 
+// Older TySan propagates the source tag through representation memcpy (llvm/llvm-project#122934), clear it before a representation read
+template<typename Traits, typename T>
+constexpr opt::niche_index get_niche(const T& value) {
+    if (!std::is_constant_evaluated()) {
+        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+    }
+    return Traits::get_niche(&value);
+}
+
 template<typename Traits, bool ReadsRepresentation = false, typename T>
 constexpr void check_niche_round_trips(T& value) {
     check_only_meta(Traits::get_niche(&value), opt::niche_index, noexcept);
     check_only_meta(Traits::set_niche(&value, 0), void, noexcept);
 
-    // Older TySan propagates the source tag through representation memcpy
-    // (llvm/llvm-project#122934). Reset it after writing a niche.
-    Traits::set_niche(&value, 0);
-    if constexpr (ReadsRepresentation) {
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-    }
-    check(Traits::get_niche(&value) == 0);
-    if constexpr (Traits::niche_count > 2) {
-        Traits::set_niche(&value, Traits::niche_count / 2);
+    const auto round_trip = [&value](opt::niche_index index) {
+        Traits::set_niche(&value, index);
         if constexpr (ReadsRepresentation) {
-            if (!std::is_constant_evaluated()) {
-                OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-            }
+            check(get_niche<Traits>(value) == index);
+        } else {
+            check(Traits::get_niche(&value) == index);
         }
-        check(Traits::get_niche(&value) == Traits::niche_count / 2);
+    };
+
+    round_trip(0);
+    if constexpr (Traits::niche_count > 2) {
+        round_trip(Traits::niche_count / 2);
     }
     if constexpr (Traits::niche_count > 1) {
-        Traits::set_niche(&value, Traits::niche_count - 1);
-        if constexpr (ReadsRepresentation) {
-            if (!std::is_constant_evaluated()) {
-                OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-            }
-        }
-        check(Traits::get_niche(&value) == Traits::niche_count - 1);
+        round_trip(Traits::niche_count - 1);
     }
 }
 
@@ -143,6 +142,35 @@ void test_member_traits() {
     check(Traits::get_niche(&value) == 0);
 }
 
+constexpr bool test_array_traits() {
+    using Array = std::array<status, 3>;
+    using Traits = opt::niche_traits<Array, opt::standard>;
+    using ElementTraits = opt::niche_traits<status, opt::standard>;
+    static_assert(Traits::niche_count == ElementTraits::niche_count);
+    static_assert(opt::niche_traits<std::array<status, 1>, opt::standard>::niche_count == ElementTraits::niche_count);
+    static_assert(opt::niche_traits<std::array<status, 0>, opt::standard>::niche_count == 0);
+    static_assert(opt::niche_traits<std::array<int, 3>, opt::standard>::niche_count == 0);
+    static_assert(opt::niche_traits<Array, opt::flag>::niche_count == 0);
+
+    // Both reserved values occur after the first element and must be ignored.
+    Array value{{status::ready, status::reserved_second, status::reserved_first}};
+    check(Traits::get_niche(&value) >= Traits::niche_count);
+
+    const auto check_index = [&value](opt::niche_index index) {
+        Traits::set_niche(&value, index);
+        check(Traits::get_niche(&value) == index);
+        check(ElementTraits::get_niche(&value[0]) == index);
+        check(value[1] == status::reserved_second);
+        check(value[2] == status::reserved_first);
+    };
+    check_index(0);
+    check_index(1);
+
+    ElementTraits::set_niche(&value[0], 0);
+    check(Traits::get_niche(&value) == 0);
+    return true;
+}
+
 void test_engagement_flag_traits() {
     using Inner = opt::option<int>;
     using Traits = opt::niche_traits<Inner, opt::standard>;
@@ -185,12 +213,10 @@ void test_pointer_traits() {
 
     if constexpr (Traits::niche_count != 0) {
         T* ptr = nullptr;
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&ptr, sizeof(ptr));
-        check(Traits::get_niche(&ptr) >= Traits::niche_count);
+        check(get_niche<Traits>(ptr) >= Traits::niche_count);
         T value = 5;
         ptr = &value;
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&ptr, sizeof(ptr));
-        check(Traits::get_niche(&ptr) >= Traits::niche_count);
+        check(get_niche<Traits>(ptr) >= Traits::niche_count);
         check_niche_round_trips<Traits, true>(ptr);
     }
 }
@@ -202,26 +228,11 @@ constexpr bool test_floating_point_traits() {
     if constexpr ((sizeof(T) == 8 || sizeof(T) == 4) && Limits::is_iec559 && Limits::has_signaling_NaN) {
         static_assert(Traits::niche_count > 1);
 
-        T value = -T{0};
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
+        const T values[] = {-T{0}, Limits::infinity(), Limits::quiet_NaN(), Limits::signaling_NaN()};
+        for (const T& value : values) {
+            check(get_niche<Traits>(value) >= Traits::niche_count);
         }
-        check(Traits::get_niche(&value) >= Traits::niche_count);
-        value = Limits::infinity();
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-        check(Traits::get_niche(&value) >= Traits::niche_count);
-        value = Limits::quiet_NaN();
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-        check(Traits::get_niche(&value) >= Traits::niche_count);
-        value = Limits::signaling_NaN();
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-        check(Traits::get_niche(&value) >= Traits::niche_count);
+        T value = T{0};
         check_niche_round_trips<Traits, true>(value);
     } else {
         static_assert(Traits::niche_count == 0);
@@ -229,69 +240,49 @@ constexpr bool test_floating_point_traits() {
     return true;
 }
 
-template<typename T, typename Policy, typename OtherPolicy>
+template<typename UInt, typename T>
+constexpr UInt read_float_bits(const T& value) {
+    if (std::is_constant_evaluated()) {
+        return std::bit_cast<UInt>(value);
+    }
+    // GCC's runtime bit_cast can load the double through x87, which quiets a signaling NaN.
+    UInt repr;
+    std::memcpy(&repr, &value, sizeof(repr));
+    OPTION_TYSAN_SET_TYPE_UNKNOWN(&repr, sizeof(repr));
+    return repr;
+}
+
+template<typename T, typename Policy>
 constexpr bool test_nan_traits() {
     using Limits = std::numeric_limits<T>;
-    if constexpr (!Limits::is_iec559) {
-        return true;
-    }
-    using Traits = opt::niche_traits<T, Policy>;
-    using OtherTraits = opt::niche_traits<T, OtherPolicy>;
-    static_assert(Traits::niche_count > 1);
+    if constexpr (Limits::is_iec559) {
+        using Traits = opt::niche_traits<T, Policy>;
+        constexpr bool is_quiet = std::is_same_v<Policy, opt::qnan>;
+        using OtherPolicy = std::conditional_t<is_quiet, opt::snan, opt::qnan>;
+        using OtherTraits = opt::niche_traits<T, OtherPolicy>;
+        static_assert(Traits::niche_count > 1);
 
-    T value = Limits::quiet_NaN();
-    if (!std::is_constant_evaluated()) {
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-    }
-    check(Traits::get_niche(&value) >= Traits::niche_count);
-    if constexpr (Limits::has_signaling_NaN) {
-        constexpr T signaling_nan = Limits::signaling_NaN();
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&signaling_nan, sizeof(signaling_nan));
+        T value = Limits::quiet_NaN();
+        check(get_niche<Traits>(value) >= Traits::niche_count);
+        if constexpr (Limits::has_signaling_NaN) {
+            constexpr T signaling_nan = Limits::signaling_NaN();
+            check(get_niche<Traits>(signaling_nan) >= Traits::niche_count);
         }
-        check(Traits::get_niche(&signaling_nan) >= Traits::niche_count);
-    }
-    check_niche_round_trips<Traits, true>(value);
-    Traits::set_niche(&value, 0);
+        check_niche_round_trips<Traits, true>(value);
 
-    if constexpr (sizeof(T) == 8) {
-        // GCC's runtime bit_cast can load the double through x87, which quiets a signaling NaN.
-        constexpr std::uint64_t exponent_mask = 0x7ff0000000000000;
-        constexpr std::uint64_t significand_mask = 0x000fffffffffffff;
-        constexpr std::uint64_t quiet_bit = 0x0008000000000000;
-        std::uint64_t repr;
-        if (std::is_constant_evaluated()) {
-            repr = std::bit_cast<std::uint64_t>(value);
-        } else {
-            std::memcpy(&repr, &value, sizeof(repr));
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&repr, sizeof(repr));
+        if constexpr (sizeof(T) == 8 || sizeof(T) == 4) {
+            constexpr bool binary64 = sizeof(T) == 8;
+            using UInt = std::conditional_t<binary64, std::uint64_t, std::uint32_t>;
+            constexpr auto exponent_mask = static_cast<UInt>(binary64 ? 0x7ff0000000000000 : 0x7f800000);
+            constexpr auto significand_mask = static_cast<UInt>(binary64 ? 0x000fffffffffffff : 0x007fffff);
+            constexpr auto quiet_bit = static_cast<UInt>(binary64 ? 0x0008000000000000 : 0x00400000);
+            Traits::set_niche(&value, 0);
+            const UInt repr = read_float_bits<UInt>(value);
+            check((repr & exponent_mask) == exponent_mask);
+            check((repr & significand_mask) != 0);
+            check(((repr & quiet_bit) != 0) == is_quiet);
+            check(get_niche<OtherTraits>(value) >= OtherTraits::niche_count);
         }
-        check((repr & exponent_mask) == exponent_mask);
-        check((repr & significand_mask) != 0);
-        check(((repr & quiet_bit) != 0) == (std::is_same_v<Policy, opt::qnan>));
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-        check(OtherTraits::get_niche(&value) >= OtherTraits::niche_count);
-    }
-    if constexpr (sizeof(T) == 4) {
-        constexpr std::uint32_t exponent_mask = 0x7f800000;
-        constexpr std::uint32_t significand_mask = 0x007fffff;
-        constexpr std::uint32_t quiet_bit = 0x00400000;
-        std::uint32_t repr;
-        if (std::is_constant_evaluated()) {
-            repr = std::bit_cast<std::uint32_t>(value);
-        } else {
-            std::memcpy(&repr, &value, sizeof(repr));
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&repr, sizeof(repr));
-        }
-        check((repr & exponent_mask) == exponent_mask);
-        check((repr & significand_mask) != 0);
-        check(((repr & quiet_bit) != 0) == (std::is_same_v<Policy, opt::qnan>));
-        if (!std::is_constant_evaluated()) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        }
-        check(OtherTraits::get_niche(&value) >= OtherTraits::niche_count);
     }
     return true;
 }
@@ -306,8 +297,7 @@ void test_wide_round_trips() {
     static_assert(sizeof(opt::option<Option>) == sizeof(T));
 
     T value = T{1};
-    OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-    check(Traits::get_niche(&value) >= Traits::niche_count);
+    check(get_niche<Traits>(value) >= Traits::niche_count);
     check_niche_round_trips<Traits, true>(value);
     Option x;
     check(!x.has_value());
@@ -334,38 +324,28 @@ void test_wide_float() {
     T value = T{0};
     for (opt::niche_index i = 0; i < Standard::niche_count; ++i) {
         Standard::set_niche(&value, i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Standard::get_niche(&value) == i);
+        check(get_niche<Standard>(value) == i);
         // A low payload bit is outside the prefix on either value layout.
         auto* bytes = reinterpret_cast<unsigned char*>(&value);
         constexpr std::size_t low_byte = std::endian::native == std::endian::little ? 1 : sizeof(T) - 2;
         bytes[low_byte] ^= 1;
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Standard::get_niche(&value) == i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Selected::get_niche(&value) == i);
+        check(get_niche<Standard>(value) == i);
+        check(get_niche<Selected>(value) == i);
         Quiet::set_niche(&value, i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Quiet::get_niche(&value) == i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Signaling::get_niche(&value) >= Signaling::niche_count);
+        check(get_niche<Quiet>(value) == i);
+        check(get_niche<Signaling>(value) >= Signaling::niche_count);
         bytes[low_byte] ^= 1;
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Quiet::get_niche(&value) == i);
+        check(get_niche<Quiet>(value) == i);
         Signaling::set_niche(&value, i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Signaling::get_niche(&value) == i);
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Quiet::get_niche(&value) >= Quiet::niche_count);
+        check(get_niche<Signaling>(value) == i);
+        check(get_niche<Quiet>(value) >= Quiet::niche_count);
         bytes[low_byte] ^= 1;
-        OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-        check(Signaling::get_niche(&value) == i);
+        check(get_niche<Signaling>(value) == i);
     }
 
     if constexpr (Limits::is_specialized) {
         for (const T& other : {T{0}, -T{0}, Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN()}) {
-            OPTION_TYSAN_SET_TYPE_UNKNOWN(&other, sizeof(other));
-            check(Standard::get_niche(&other) >= Standard::niche_count);
+            check(get_niche<Standard>(other) >= Standard::niche_count);
         }
     }
 
@@ -384,16 +364,19 @@ void test_wide_float() {
 }
 
 template<typename T>
+void test_binary_float_traits() {
+    test_floating_point_traits<T>();
+    test_nan_traits<T, opt::qnan>();
+    test_nan_traits<T, opt::snan>();
+}
+
+template<typename T>
 void test_long_double() {
     using Limits = std::numeric_limits<T>;
     if constexpr (sizeof(T) == 8 && Limits::digits == 53 && Limits::is_iec559) {
-        test_floating_point_traits<T>();
-        test_nan_traits<T, opt::qnan, opt::snan>();
-        test_nan_traits<T, opt::snan, opt::qnan>();
+        test_binary_float_traits<T>();
     } else if constexpr (opt::niche_traits<T, opt::standard>::niche_count != 0) {
         test_wide_float<T>();
-    } else {
-        static_assert(opt::niche_traits<T, opt::standard>::niche_count == 0);
     }
 }
 
@@ -408,15 +391,12 @@ template<typename T, opt::niche_index Count>
     static_assert(sizeof(opt::option<T>) == sizeof(T));
 
     T value{};
-    OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-    check(Standard::get_niche(&value) >= Count);
+    check(get_niche<Standard>(value) >= Count);
     check_niche_round_trips<Standard, true>(value);
     check_niche_round_trips<Quiet, true>(value);
-    OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-    check(Signaling::get_niche(&value) >= Count);
+    check(get_niche<Signaling>(value) >= Count);
     check_niche_round_trips<Signaling, true>(value);
-    OPTION_TYSAN_SET_TYPE_UNKNOWN(&value, sizeof(value));
-    check(Quiet::get_niche(&value) >= Count);
+    check(get_niche<Quiet>(value) >= Count);
 }
 
 }
@@ -425,30 +405,28 @@ void niche_traits_test_suite() {
     static_assert(test_sentinel_traits());
     static_assert(test_limit_traits());
     static_assert(test_must_niche_traits());
+    static_assert(test_array_traits());
     static_assert(test_inherited_traits());
     static_assert(test_floating_point_traits<double>());
-    static_assert(test_nan_traits<double, opt::qnan, opt::snan>());
-    static_assert(test_nan_traits<double, opt::snan, opt::qnan>());
-    static_assert(test_nan_traits<float, opt::qnan, opt::snan>());
+    static_assert(test_nan_traits<double, opt::qnan>());
+    static_assert(test_nan_traits<double, opt::snan>());
+    static_assert(test_nan_traits<float, opt::qnan>());
 #if !OPTION_MSVC || OPTION_CLANG
     // MSVC can only write the binary32 signaling sentinel at runtime.
     static_assert(test_floating_point_traits<float>());
-    static_assert(test_nan_traits<float, opt::snan, opt::qnan>());
+    static_assert(test_nan_traits<float, opt::snan>());
 #endif
 
     test_sentinel_traits();
     test_limit_traits();
     test_must_niche_traits();
     test_member_traits();
+    test_array_traits();
     test_engagement_flag_traits();
     test_inherited_traits();
     test_pointer_traits<int>();
-    test_floating_point_traits<double>();
-    test_floating_point_traits<float>();
-    test_nan_traits<double, opt::qnan, opt::snan>();
-    test_nan_traits<double, opt::snan, opt::qnan>();
-    test_nan_traits<float, opt::qnan, opt::snan>();
-    test_nan_traits<float, opt::snan, opt::qnan>();
+    test_binary_float_traits<double>();
+    test_binary_float_traits<float>();
     test_long_double<long double>();
 #if defined(__FLT16_MANT_DIG__) && __FLT16_MANT_DIG__ == 11 && __FLT16_MAX_EXP__ == 16 && !(OPTION_GCC && OPTION_ARM64 && __GNUC__ < 13)
     test_fixed_float<_Float16, 256>();

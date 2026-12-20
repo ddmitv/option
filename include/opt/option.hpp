@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <bit>
+#include <array>
 
 #include <opt/details/preprocessor.hpp>
 #include <opt/details/asan.hpp>
@@ -1081,6 +1082,22 @@ namespace impl {
                 std::memcpy(value, repr, sizeof(T));
             }
         };
+
+        template<typename T, std::size_t N>
+        struct std_array {
+        private:
+            using traits = niche_traits<T, standard>;
+        public:
+            static constexpr niche_index niche_count = N > 0 ? traits::niche_count : 0;
+
+            static constexpr niche_index get_niche(const std::array<T, N>* const value) noexcept {
+                return traits::get_niche(OPTION_ADDRESSOF((*value)[0]));
+            }
+            static constexpr void set_niche(std::array<T, N>* const value, const niche_index index) noexcept {
+                OPTION_VERIFY(index < niche_count, "Niche index is out of range");
+                traits::set_niche(OPTION_ADDRESSOF((*value)[0]), index);
+            }
+        };
     }
 
     enum class fp_niche_type {
@@ -1167,45 +1184,69 @@ namespace impl {
         }
     }
 
+    // from rough compile time microbenchmarks in fastest->slowest order:
+    // 1. Full struct specialization (baseline)
+    // 2. Partial struct specialization ~1.26x slower than previous (~1.26x slower than baseline)
+    // 3. if constexpr chain            ~1.94x slower than previous (~2.44x slower than baseline)
+    // 4. Pointer function overloads    ~1.50x slower than previous (~3.67x slower than baseline)
+    // 5. requires overloads            ~2.01x slower than previous (~7.4x slower than baseline)
+
     template<typename T>
-    constexpr auto determine_niche_strategy() {
-        using namespace policy_strategies;
+    struct dispatch_niche_strategy {
+        static constexpr auto determine() {
+            using namespace policy_strategies;
 
 #if OPTION_SIZEOF_POINTER == 8 || OPTION_SIZEOF_POINTER == 4
-        // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
-        if constexpr (std::is_pointer_v<T>) {
-            if constexpr (sizeof(T) == sizeof(void*)) {
-                return pointer<T>{};
+            // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
+            if constexpr (std::is_pointer_v<T>) {
+                if constexpr (sizeof(T) == sizeof(void*)) {
+                    return pointer<T>{};
+                } else {
+                    return no_niches{};
+                }
+            } else
+#endif
+            if constexpr (constexpr auto fp_strategy = determine_floating_point_strategy<T, fp_niche_type::prefer_signaling_nan>();
+                fp_strategy.niche_count != 0) {
+                // not returning just fp_strategy to avoid Clang's -Wnrvo warning
+                return decltype(fp_strategy){};
+            } else if constexpr (opt::is_option_v<T>) {
+                if constexpr (T::traits_type::niche_count >= 1) {
+                    return inherited_niche<T>{};
+                } else {
+                    return engagement_flag_niche<T>{};
+                }
             } else {
                 return no_niches{};
             }
-        } else
-#endif
-        if constexpr (constexpr auto fp_strategy = determine_floating_point_strategy<T, fp_niche_type::prefer_signaling_nan>();
-            fp_strategy.niche_count != 0) {
-            // not returning just fp_strategy to avoid Clang's -Wnrvo warning
-            return decltype(fp_strategy){};
-        } else if constexpr (opt::is_option_v<T>) {
-            if constexpr (T::traits_type::niche_count >= 1) {
-                return inherited_niche<T>{};
-            } else {
-                return engagement_flag_niche<T>{};
-            }
-        } else {
-            return no_niches{};
         }
-    }
+    };
+    template<typename T, typename Policy>
+    struct dispatch_niche_strategy<option<T, Policy>> {
+        static constexpr auto determine() {
+            using option_type = option<T, Policy>;
+            if constexpr (option_type::traits_type::niche_count >= 1) {
+                return policy_strategies::inherited_niche<option_type>{};
+            } else {
+                return policy_strategies::engagement_flag_niche<option_type>{};
+            }
+        }
+    };
     template<>
-    constexpr auto determine_niche_strategy<bool>() {
-        return policy_strategies::boolean{};
-    }
+    struct dispatch_niche_strategy<bool> {
+        static constexpr policy_strategies::boolean determine();
+    };
+    template<typename T, std::size_t N>
+    struct dispatch_niche_strategy<std::array<T, N>> {
+        static constexpr policy_strategies::std_array<T, N> determine();
+    };
 }
 
 // describes ways to access niche states of a type T with standard policy
 // for any T it can be overridden by specializing niche_traits
 // to disable set static constexpr field niche_count to 0
 template<typename T>
-struct niche_traits<T, standard> : decltype(impl::determine_niche_strategy<T>()) {};
+struct niche_traits<T, standard> : decltype(impl::dispatch_niche_strategy<T>::determine()) {};
 
 template<typename T>
 struct niche_traits<T, flag> {
