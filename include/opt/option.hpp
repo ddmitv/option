@@ -772,26 +772,6 @@ namespace impl {
     };
 }
 
-struct standard {};
-struct flag {};
-struct must_niche {};
-
-template<auto Value>
-struct niche {};
-
-template<auto Member>
-struct member {};
-
-struct max {};
-struct min {};
-struct qnan {};
-struct snan {};
-
-template<typename T, typename Policy>
-struct niche_traits;
-
-using niche_index = std::uintmax_t;
-
 namespace impl {
     namespace policy_strategies {
         struct no_niches {
