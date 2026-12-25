@@ -2,6 +2,8 @@
 #include <tests.hpp>
 #include <opt/option.hpp>
 
+#include <utility>
+
 // https://github.com/llvm/llvm-project/blob/main/libcxx/test/std/utilities/optional/optional.object/optional.object.observe/dereference.pass.cpp
 
 namespace {

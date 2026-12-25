@@ -5,22 +5,96 @@
 
 #pragma once
 
-#include <type_traits>
-#include <utility>
-#include <memory>
+#include <cstddef>
 #include <cstring>
-#include <exception>
-#include <compare>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
-#include <bit>
-#include <array>
+
+// Use narrower headers for construct_at and the iterator/ranges declarations.
+// Fall back to the public headers if the internal headers are unavailable.
+#if defined(_MSVC_STL_VERSION) && __has_include(<xutility>) && __has_include(<vcruntime_exception.h>)
+    #include <xutility>
+    #include <vcruntime_exception.h>
+
+    #include <bit>
+    #include <compare>
+#elif defined(_LIBCPP_VERSION) && __has_include(<__iterator/iterator_traits.h>) && __has_include(<__memory/construct_at.h>) \
+    && __has_include(<__ranges/enable_view.h>) && __has_include(<__utility/swap.h>) && __has_include(<__utility/in_place.h>) \
+    && __has_include(<__type_traits/is_swappable.h>) && __has_include(<__exception/exception.h>) && __has_include(<__bit/endian.h>) \
+    && __has_include(<__compare/ordering.h>) && __has_include(<__compare/three_way_comparable.h>) && __has_include(<__compare/compare_three_way_result.h>)
+    #include <__iterator/iterator_traits.h>
+    #include <__memory/construct_at.h>
+    #include <__ranges/enable_view.h>
+    #include <__utility/swap.h>
+    #include <__utility/in_place.h>
+    #include <__type_traits/is_swappable.h>
+    #include <__exception/exception.h>
+    #include <__bit/endian.h>
+    #include <__compare/ordering.h>
+    #include <__compare/three_way_comparable.h>
+    #include <__compare/compare_three_way_result.h>
+#elif defined(__GLIBCXX__) && __has_include(<bits/ranges_base.h>) && __has_include(<bits/stl_construct.h>) \
+    && __has_include(<bits/inplace_tags.h>) && __has_include(<bits/exception.h>)
+    #include <bits/ranges_base.h>
+    #include <bits/stl_construct.h>
+    #include <bits/inplace_tags.h>
+    #include <bits/exception.h>
+
+    #include <bit>
+    #include <compare>
+#else
+    #include <iterator>
+    #include <memory>
+    #include <ranges>
+    #include <utility>
+    #include <exception>
+    #include <type_traits>
+    #include <bit>
+    #include <compare>
+#endif
 
 #include <opt/details/preprocessor.hpp>
 #include <opt/details/asan.hpp>
 #include <opt/details/tysan.hpp>
 
 OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
+
+// older STL defines only _CPPLIB_VER macro (_MSVC_STL_VERSION macro is defined since Visual Studio 2017 15.5)
+#if defined(_MSVC_STL_VERSION) || defined(_CPPLIB_VER)
+_STD_BEGIN
+    #pragma push_macro("_EXPORT_STD")
+    // _EXPORT_STD macro is defined since Visual Studio 2022 17.5 and doesn't exists for older versions
+    #ifndef _EXPORT_STD
+        #define _EXPORT_STD
+    #endif
+
+_EXPORT_STD template<class, std::size_t> class array;
+
+    #pragma pop_macro("_EXPORT_STD")
+_STD_END
+#elif defined(_LIBCPP_VERSION)
+OPTION_CLANG_SUPPRESS_WARNING_PUSH
+OPTION_CLANG_SUPPRESS_WARNING("-Wpragma-clang-attribute") // libc++'s namespace macros trigger unused function-attribute warnings here
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+template<class, size_t> struct array;
+
+_LIBCPP_END_NAMESPACE_STD
+OPTION_CLANG_SUPPRESS_WARNING_POP
+#elif defined(__GLIBCXX__)
+namespace std _GLIBCXX_VISIBILITY(default)
+{
+_GLIBCXX_BEGIN_NAMESPACE_VERSION
+
+template<class, std::size_t> struct array;
+
+_GLIBCXX_END_NAMESPACE_VERSION
+}
+#else
+    // fallback: unknown C++ stdlib is being used
+    #include <array>
+#endif
 
 #include "option_fwd.hpp"
 
@@ -151,7 +225,7 @@ namespace impl {
 #if OPTION_INSERT_ANNONATION
                 // Unpoison our storage when the std::optional is destroyed.
                 // We're giving up control of these bytes, which can be validly reused for something else.
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     ::__asan_unpoison_memory_region(OPTION_ADDRESSOF(this->value), sizeof(T));
                 }
 #endif
@@ -241,7 +315,7 @@ namespace impl {
             // use direct-initialization (not direct-list-initialization)
             : value(static_cast<Args&&>(args)...) {
 
-            if (std::is_constant_evaluated()) {
+            if (OPTION_IS_CONSTANT_EVALUATED()) {
                 engaged_tail[0] = true;
                 for (std::size_t i = 1; i < sizeof(engaged_tail); ++i) {
                     engaged_tail[i] = false;
@@ -288,7 +362,7 @@ namespace impl {
                 // Integer -> integer conversion is cheap, total and cannot fault, so skip the branch:
                 // convert the (possibly never written) source value unconditionally and copy the flag as is.
                 // Not usable in constant evaluation, where reading an inactive union member is an error.
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     if constexpr (sizeof(*this) == sizeof(other)) {
                         // special case for identical sizes, improves codegen on some compilers that cannot optimize the code below
                         std::memcpy(this, &other, sizeof(*this));
@@ -363,7 +437,7 @@ namespace impl {
                 // and the state byte unconditionally — no branch, no reset/construct.
                 // Not valid in constant evaluation: reading an unengaged source's
                 // payload is UB there.
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     U tmp;
                     std::memcpy(&tmp, &other.value, sizeof(U));
                     this->value = tmp; // implicit start lifetime
@@ -385,7 +459,7 @@ namespace impl {
         }
 
         constexpr void set_unengaged() noexcept {
-            if (std::is_constant_evaluated()) {
+            if (OPTION_IS_CONSTANT_EVALUATED()) {
                 // this is only evaluated for constexpr contexts because it produces poor codegen otherwise
                 dummy = 0;
                 for (bool& b : this->engaged_tail) {
@@ -412,7 +486,7 @@ namespace impl {
 #if OPTION_INSERT_ANNONATION
             if constexpr (!OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
                 // Poison our storage when starting empty, until that changes or the std::optional is destroyed.
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     ::__asan_poison_memory_region(OPTION_ADDRESSOF(this->value), sizeof(T));
                 }
             }
@@ -425,7 +499,7 @@ namespace impl {
             // Only the non-trivially destructible case can use ASan annotations, as the destructor is needed to undo them.
             if constexpr (!OPTION_IS_TRIVIALLY_DESTRUCTIBLE(T)) {
                 // Unpoison our storage when becoming non-empty.
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     ::__asan_unpoison_memory_region(OPTION_ADDRESSOF(this->value), sizeof(T));
                 }
             }
@@ -434,7 +508,7 @@ namespace impl {
             std::construct_at(OPTION_ADDRESSOF(this->value), static_cast<Args&&>(args)...);
 
             if constexpr (OPTION_IS_INTEGRAL(T) && sizeof(*this) <= sizeof(void*)) { // sizeof(void*) = max register width
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     // supports only little endian
 #if OPTION_MSVC && !OPTION_CLANG
                     constexpr std::uintptr_t state_bit = std::uintptr_t{1} << (sizeof(T) * 8);
@@ -574,7 +648,7 @@ namespace impl {
             // option<T> uses niche at index 0
             // option<option<T>> uses niche at index 1 (since outer option niche_traits will +1 to the index)
             NicheTraits::set_niche(OPTION_ADDRESSOF(this->value), 0);
-            if (!std::is_constant_evaluated()) {
+            if (!OPTION_IS_CONSTANT_EVALUATED()) {
                 // reset TySan's shadow type after niche manipulation so subsequent accesses establish the correct type
                 // for niche traits that change only part of the value (e.g., opt::member) it will reset type info for a full object, a limitation
                 OPTION_TYSAN_SET_TYPE_UNKNOWN(OPTION_ADDRESSOF(this->value), sizeof(T));
@@ -606,7 +680,7 @@ namespace impl {
             using that_type = OPTION_REMOVE_CVREF(That);
 
             if constexpr (OPTION_IS_SAME(T, U) && OPTION_IS_TRIVIALLY_COPYABLE(T) && OPTION_IS_SAME(NicheTraits, typename that_type::niche_traits_type)) {
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     std::memcpy(OPTION_ADDRESSOF(this->value), OPTION_ADDRESSOF(other.value), sizeof(T));
                     return;
                 }
@@ -623,7 +697,7 @@ namespace impl {
             using that_type = OPTION_REMOVE_CVREF(That);
 
             if constexpr (OPTION_IS_SAME(T, U) && OPTION_IS_TRIVIALLY_COPYABLE(T) && OPTION_IS_SAME(NicheTraits, typename that_type::niche_traits_type)) {
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     std::memcpy(OPTION_ADDRESSOF(this->value), OPTION_ADDRESSOF(other.value), sizeof(T));
                     return;
                 }
@@ -654,7 +728,7 @@ namespace impl {
             }
 #endif
             // Older TySan can mistake a representation read for an incompatible typed access.
-            if (!std::is_constant_evaluated()) {
+            if (!OPTION_IS_CONSTANT_EVALUATED()) {
                 OPTION_TYSAN_SET_TYPE_UNKNOWN(OPTION_ADDRESSOF(this->value), sizeof(T));
             }
             // NicheTraits::get_niche must be conceptually pure since has_value() is marked pure outside TySan.
@@ -817,7 +891,7 @@ namespace impl {
                 OPTION_VERIFY(index < niche_count, "Niche index is out of range");
                 auto* const ptr = OPTION_ADDRESSOF(value->storage.value);
                 T::traits_type::set_niche(ptr, index + 1);
-                if (!std::is_constant_evaluated()) {
+                if (!OPTION_IS_CONSTANT_EVALUATED()) {
                     OPTION_TYSAN_SET_TYPE_UNKNOWN(ptr, sizeof(*ptr));
                 }
                 OPTION_VERIFY(T::traits_type::get_niche(ptr) == index + 1, "Inconsistent inherited niche policy: set_niche/get_niche mismatch");
@@ -895,7 +969,7 @@ namespace impl {
 
             OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
             static constexpr niche_index get_niche(const T* value) noexcept {
-                if (std::is_constant_evaluated()) {
+                if (OPTION_IS_CONSTANT_EVALUATED()) {
                     return OPTION_BIT_CAST(std::uint64_t, *value) - niche_range_start;
                 }
 #if OPTION_CLANG && defined(__i386__) && !defined(__SSE2__)
@@ -913,7 +987,7 @@ namespace impl {
             static constexpr void set_niche(T* const value, const niche_index index) noexcept {
                 OPTION_VERIFY(index < niche_count, "Niche index is out of range");
                 const std::uint64_t repr = niche_range_start + index;
-                if (std::is_constant_evaluated()) {
+                if (OPTION_IS_CONSTANT_EVALUATED()) {
                     std::construct_at(value, (OPTION_BIT_CAST(T, repr))); // parenthesis around OPTION_BIT_CAST are required due to MSVC parsing bug
                 } else {
                     std::memcpy(value, &repr, sizeof(std::uint64_t));
@@ -930,7 +1004,7 @@ namespace impl {
 
             OPTION_NO_SANITIZE_UNSIGNED_INTEGER_OVERFLOW
             static constexpr niche_index get_niche(const T* value) noexcept {
-                if (std::is_constant_evaluated()) {
+                if (OPTION_IS_CONSTANT_EVALUATED()) {
                     return OPTION_BIT_CAST(std::uint32_t, *value) - niche_range_start;
                 }
 #if OPTION_CLANG && defined(__i386__) && !defined(__SSE2__)
@@ -954,7 +1028,7 @@ namespace impl {
                 if constexpr (!SignalingNaN)
 #endif
                 {
-                    if (std::is_constant_evaluated()) {
+                    if (OPTION_IS_CONSTANT_EVALUATED()) {
                         std::construct_at(value, (OPTION_BIT_CAST(T, repr))); // parentheses around OPTION_BIT_CAST are required due to MSVC parsing bug
                         return;
                     }
@@ -1178,7 +1252,7 @@ namespace impl {
 
 #if OPTION_SIZEOF_POINTER == 8 || OPTION_SIZEOF_POINTER == 4
             // T may be a function pointer so we need to check if on this current platform function pointers are implemented as regular ones
-            if constexpr (std::is_pointer_v<T>) {
+            if constexpr (OPTION_IS_POINTER(T)) {
                 if constexpr (sizeof(T) == sizeof(void*)) {
                     return pointer<T>{};
                 } else {
@@ -1527,7 +1601,7 @@ public:
         // https://github.com/microsoft/STL/blob/da52dc0fcadbd83690cfd1ed32408d2847439493/stl/inc/optional#L422-L447
 
         if constexpr (impl::is_trivially_swappable_v<T>) {
-            if (!std::is_constant_evaluated()) {
+            if (!OPTION_IS_CONSTANT_EVALUATED()) {
                 // for trivially swappable types improves codegen
 
                 // static_cast<void*> and static_cast<const void*> are to avoid -Wclass-memaccess warning on GCC
@@ -1588,12 +1662,12 @@ public:
     OPTION_CALLABLE_WHEN("unconsumed", "unknown") OPTION_PURE
     [[nodiscard]] constexpr T&& get() && OPTION_LIFETIMEBOUND {
         OPTION_VERIFY(this->storage.has_value(), "cannot access value of empty opt::option");
-        return std::move(this->storage.value);
+        return static_cast<T&&>(this->storage.value);
     }
     OPTION_CALLABLE_WHEN("unconsumed", "unknown") OPTION_PURE
     [[nodiscard]] constexpr const T&& get() const&& OPTION_LIFETIMEBOUND {
         OPTION_VERIFY(this->storage.has_value(), "cannot access value of empty opt::option");
-        return std::move(this->storage.value);
+        return static_cast<const T&&>(this->storage.value);
     }
 
     // on purpose no clang's consumed annotation attributes
@@ -1604,10 +1678,10 @@ public:
         return this->storage.value;
     }
     [[nodiscard]] OPTION_PURE constexpr T&& get_unchecked() && OPTION_LIFETIMEBOUND {
-        return std::move(this->storage.value);
+        return static_cast<T&&>(this->storage.value);
     }
     [[nodiscard]] OPTION_PURE constexpr const T&& get_unchecked() const&& OPTION_LIFETIMEBOUND {
-        return std::move(this->storage.value);
+        return static_cast<const T&&>(this->storage.value);
     }
 
     OPTION_CALLABLE_WHEN("unconsumed", "unknown") OPTION_PURE
@@ -1727,7 +1801,7 @@ constexpr bool operator==(const option<T1, P1>& x, const option<T2, P2>& y) requ
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2))
     {
-        if (!std::is_constant_evaluated()) {
+        if (!OPTION_IS_CONSTANT_EVALUATED()) {
             if constexpr (sizeof(x) == sizeof(y)) {
 #if !OPTION_MSVC || OPTION_CLANG
                 return std::memcmp(&x, &y, sizeof(x)) == 0;
@@ -1863,7 +1937,7 @@ constexpr bool operator==(const option<T1, P1>& x, const T2& y) requires (!is_op
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
         && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
-        if (!std::is_constant_evaluated()) {
+        if (!OPTION_IS_CONSTANT_EVALUATED()) {
             // improves codegen (requires no_sanitize("bool") attribute)
             return x.has_value() & (x.get_unchecked() == y);
         }
@@ -1883,7 +1957,7 @@ constexpr bool operator==(const T1& x, const option<T2, P2>& y) requires (!is_op
         && sizeof(T1) <= OPTION_CANONICAL_REPR_THRESHOLD
         && sizeof(T2) <= OPTION_CANONICAL_REPR_THRESHOLD
         && !OPTION_IS_VOLATILE(T1) && !OPTION_IS_VOLATILE(T2)) {
-        if (!std::is_constant_evaluated()) {
+        if (!OPTION_IS_CONSTANT_EVALUATED()) {
             // improves codegen (requires no_sanitize("bool") attribute)
             return y.has_value() & (x == y.get_unchecked());
         }

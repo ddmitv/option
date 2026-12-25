@@ -2,6 +2,8 @@
 #include <opt/option.hpp>
 #include <tests.hpp>
 
+#include <utility>
+
 namespace {
 
 // https://github.com/llvm/llvm-project/blob/main/libcxx/test/std/utilities/optional/optional.object/optional.object.observe/op_arrow.pass.cpp

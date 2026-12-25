@@ -102,6 +102,7 @@
     OPTION_MSVC_SUPPRESS_WARNING(4820 /* 'bytes' bytes padding added after construct 'member_name' */) \
     OPTION_MSVC_SUPPRESS_WARNING(5026 /* 'type' : move constructor was implicitly defined as deleted */) \
     OPTION_MSVC_SUPPRESS_WARNING(5027 /* 'type' : move assignment operator was implicitly defined as deleted */) \
+    OPTION_MSVC_SUPPRESS_WARNING(4643 /* Forward declaring 'identifier' in namespace std is not permitted by the C++ Standard. */) \
     OPTION_CLANG_SUPPRESS_WARNING_PUSH \
     OPTION_CLANG_SUPPRESS_WARNING("-Wunknown-warning-option") \
     OPTION_CLANG_SUPPRESS_WARNING("-Wc++98-compat") \
@@ -263,7 +264,8 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_REMOVE_CVREF(x) ::std::remove_cvref_t<x>
 #endif
 
-#if OPTION_HAS_BUILTIN(__is_scalar) && 0 // OPTION_HAS_BUILTIN(__is_scalar) for some reason returns 1 where __is_scalar is not supported
+// Clang before 19 misparses reversible type-trait builtins when libstdc++ declares class templates with the same names (see https://github.com/llvm/llvm-project/issues/95598)
+#if OPTION_HAS_BUILTIN(__is_scalar) && (!OPTION_CLANG || __clang_major__ >= 19)
     #define OPTION_IS_SCALAR(x) __is_scalar(x)
 #else
     #define OPTION_IS_SCALAR(x) ::std::is_scalar_v<x>
@@ -323,6 +325,13 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_IS_UNION(x) ::std::is_union_v<x>
 #endif
 
+// Use the standard trait on affected Clang versions (see the LLVM issue at OPTION_IS_SCALAR)
+#if OPTION_HAS_BUILTIN(__is_pointer) && (!OPTION_CLANG || __clang_major__ >= 19)
+    #define OPTION_IS_POINTER(x) __is_pointer(x)
+#else
+    #define OPTION_IS_POINTER(x) ::std::is_pointer_v<x>
+#endif
+
 #if OPTION_HAS_BUILTIN(__is_destructible) || OPTION_MSVC
     #define OPTION_IS_DESTRUCTIBLE(x) __is_destructible(x)
 #else
@@ -333,6 +342,12 @@ OPTION_SUPPRESS_COMMON_WARNINGS_PUSH
     #define OPTION_BIT_CAST(t, x) __builtin_bit_cast(t, x)
 #else
     #define OPTION_BIT_CAST(t, x) ::std::bit_cast<t>(x)
+#endif
+
+#if OPTION_HAS_BUILTIN(__builtin_is_constant_evaluated) || (OPTION_MSVC && _MSC_VER >= 1925 /*VS 2019 version 16.5*/)
+    #define OPTION_IS_CONSTANT_EVALUATED() __builtin_is_constant_evaluated()
+#else
+    #define OPTION_IS_CONSTANT_EVALUATED() ::std::is_constant_evaluated()
 #endif
 
 // require if consteval to also be available since you're usually need both to do something useful

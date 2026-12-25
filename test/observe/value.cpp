@@ -43,10 +43,10 @@ constexpr bool test() {
     {
         opt::option<X> opt(X{});
 
-        check(std::as_const(opt).value().test() == 3);
+        check(static_cast<const opt::option<X>&>(opt).value().test() == 3);
         check(opt.value().test() == 4);
-        check(std::move(std::as_const(opt)).value().test() == 5);
-        check(std::move(opt).value().test() == 6);
+        check(static_cast<const opt::option<X>&&>(opt).value().test() == 5);
+        check(static_cast<opt::option<X>&&>(opt).value().test() == 6);
     }
     return true;
 }
@@ -61,16 +61,16 @@ void observe_methods_test_suite() {
     {
         opt::option<X> o;
         check_throw((void)o.value(), opt::bad_access);
-        check_throw((void)std::as_const(o).value(), opt::bad_access);
-        check_throw((void)std::move(o).value(), opt::bad_access);
-        check_throw((void)std::move(std::as_const(o)).value(), opt::bad_access);
+        check_throw((void)static_cast<const opt::option<X>&>(o).value(), opt::bad_access);
+        check_throw((void)static_cast<const opt::option<X>&&>(o).value(), opt::bad_access);
+        check_throw((void)static_cast<opt::option<X>&&>(o).value(), opt::bad_access);
     }
     {
         opt::option<X> o(X{});
         check_no_throw((void)o.value());
-        check_no_throw((void)std::as_const(o).value());
-        check_no_throw((void)std::move(o).value());
-        check_no_throw((void)std::move(std::as_const(o)).value());
+        check_no_throw((void)static_cast<const opt::option<X>&>(o).value());
+        check_no_throw((void)static_cast<opt::option<X>&&>(o).value());
+        check_no_throw((void)static_cast<const opt::option<X>&&>(o).value());
     }
     )
 }
