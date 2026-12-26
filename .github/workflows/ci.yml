@@ -60,6 +60,9 @@ jobs:
               # i386 compiler-rt is required for -m32 AddressSanitizer; the amd64 package does not ship libclang_rt.asan-i386.a
               packages+=' libclang-rt-17-dev libclang-rt-17-dev:i386'
             fi
+            if [[ '${{ matrix.stdlib }}' == 'libc++' ]]; then
+              packages+=' libc++-${{ matrix.llvm }}-dev:i386 libc++abi-${{ matrix.llvm }}-dev:i386 libunwind-${{ matrix.llvm }}-dev:i386'
+            fi
           fi
           if [[ '${{ matrix.arch }}' == 'arm64' ]]; then
             # the hwaddress build links with lld (see the hwasan configure step); GNU ld mis-links the
